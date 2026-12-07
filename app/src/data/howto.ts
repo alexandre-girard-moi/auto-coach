@@ -89,8 +89,8 @@ export const HOWTO: Record<string, HowTo> = {
     video: 'abrahangs protocol emil abrahamsson',
   },
   'grip-ring': {
-    setup: 'Anneau dans la main.',
-    steps: ['Serre l’anneau 1–2 s, relâche lentement.'],
+    setup: 'Anneau dans une main.',
+    steps: ['Serre l’anneau 1–2 s, relâche lentement.', 'Toutes les reps, puis change de main.'],
     video: 'grip ring exercise',
   },
   'hollow-body': {
@@ -172,18 +172,19 @@ export const HOWTO: Record<string, HowTo> = {
   },
   'band-face-pull': {
     setup: 'Élastique attaché à hauteur du visage, tiens-le à deux mains, bras tendus devant.',
-    steps: ['Tire l’élastique vers ton front en écartant les coudes vers l’extérieur et vers le haut.', 'Finis mains à côté des oreilles, pouces vers l’arrière.', 'Reviens lentement.'],
+    steps: ['À deux mains. Tire l’élastique vers ton front en écartant les coudes vers l’extérieur et vers le haut.', 'Finis mains à côté des oreilles, pouces vers l’arrière.', 'Reviens lentement.'],
     video: 'band face pull',
   },
   'finger-extension': {
-    setup: 'Un élastique (élastique de bureau épais ou bande spéciale) autour des 5 doigts, au niveau des ongles.',
+    setup: 'Un élastique (élastique de bureau épais ou bande spéciale) autour des 5 doigts, au niveau des ongles. Les deux mains en même temps (un élastique par main) ou l’une après l’autre.',
     steps: ['Ouvre la main au maximum contre l’élastique.', 'Reviens lentement. Enchaîne les reps.'],
     easier: 'Élastique plus fin.',
     video: 'finger extensor band exercise climbers',
   },
   'wrist-extension': {
-    setup: 'Avant-bras posé sur la cuisse ou une table, paume vers le bas, poignet dans le vide, petit poids en main (bouteille d’eau).',
-    steps: ['Relève le dos de la main vers le plafond.', 'Redescends lentement (3 s).'],
+    setup: 'Une main à la fois. Assis, avant-bras posé sur la cuisse (ou une table), paume vers le bas, poignet dépassant dans le vide, une petite bouteille d’eau (0,5–1,5 L) dans la main.',
+    steps: ['Laisse le poignet descendre doucement.', 'Relève le dos de la main vers le plafond, seul le poignet bouge.', 'Redescends lentement (3 s).', 'Fais toutes les reps, puis change de main.'],
+    mistakes: ['Lever l’avant-bras de la cuisse', 'Charge trop lourde (douleur au coude = trop lourd)'],
     video: 'reverse wrist curl',
   },
   'shoulder-mobility': {

@@ -252,7 +252,8 @@ export const EXERCISES: Exercise[] = [
     restSec: 60,
     minRestSec: 30,
     fillerOk: false,
-    workSec: 30,
+    perSide: true,
+    workSec: 50,
     manualOnly: true,
   },
 
@@ -502,7 +503,7 @@ export const EXERCISES: Exercise[] = [
     name: 'Extensions de poignets (charge légère)',
     category: 'complementary',
     tags: ['antagonistes'],
-    description: 'Avant-bras posé, paume vers le bas, relever le poignet avec une charge légère.',
+    description: 'Une main à la fois : avant-bras posé, paume vers le bas, relever le poignet avec une charge légère.',
     cues: ['Charge légère', '12–15 reps contrôlées'],
     stopSignals: ['Douleur au coude (épicondyle)'],
     equipment: ['weights'],
@@ -516,7 +517,8 @@ export const EXERCISES: Exercise[] = [
     restSec: 45,
     minRestSec: 20,
     fillerOk: false,
-    workSec: 40,
+    perSide: true,
+    workSec: 60,
   },
 
   // ---------- Récupération ----------

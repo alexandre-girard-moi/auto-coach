@@ -169,6 +169,7 @@ export const EXERCISES: Exercise[] = [
     fillerOk: false,
     workSec: 40,
     manualOnly: true,
+    pentaHangOk: true,
   },
 
   // ---------- Puissance ----------

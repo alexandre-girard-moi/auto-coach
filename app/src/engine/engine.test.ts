@@ -166,7 +166,7 @@ describe('feel-based progression', () => {
 })
 
 describe('equipment', () => {
-  it('hanging Penta replaces the pull-up bar for pull-ups, not for archer', () => {
+  it('hanging Penta replaces the pull-up bar for pull-ups', () => {
     const profile = { ...DEFAULT_PROFILE, equipment: DEFAULT_PROFILE.equipment.filter((e) => e !== 'pullupBar') }
     const r = recommend(input({ profile }), 'maxStrength')
     const steps = r.plan!.steps.filter((s) => s.kind === 'work' && s.exerciseId === 'weighted-pullup' && s.setNumber > 0)

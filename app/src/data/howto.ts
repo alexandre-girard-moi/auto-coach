@@ -62,7 +62,7 @@ export const HOWTO: Record<string, HowTo> = {
     video: 'lock off training climbing',
   },
   'archer-pullup': {
-    setup: 'Prise très large sur la barre.',
+    setup: 'Prise très large sur la barre. Avec les anneaux du Penta : seulement s’ils sont accrochés à deux points écartés d’au moins 1 m (sinon l’anneau du bras tendu revient au centre et l’exercice ne marche pas).',
     steps: ['Tire vers une main en gardant l’autre bras tendu sur la barre.', 'Redescends contrôlé.', 'Alterne les côtés.'],
     easier: 'Le bras tendu peut aider davantage.',
     video: 'archer pull up tutorial',

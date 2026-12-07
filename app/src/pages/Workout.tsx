@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { getProfile, saveSessionWithSets } from '../db/db'
+import { db, getProfile, saveSessionWithSets } from '../db/db'
+import { HowToCard } from '../components/HowToCard'
 import { EXERCISE_BY_ID } from '../data/exercises'
 import { STRUCTURES } from '../domain/structures'
 import type { PainReport, StructureId, UserProfile, WorkoutStep } from '../domain/types'
@@ -16,6 +17,8 @@ const READY_SEC = 5
 export default function Workout() {
   const nav = useNavigate()
   const profile = useLiveQuery(getProfile)
+  // Exercises already done at least once: the how-to opens automatically for new ones.
+  const known = useLiveQuery(async () => new Set((await db.sets.toArray()).map((s) => s.exerciseId)))
   const [aw, setAw] = useState<ActiveWorkout | null>(() => loadActive())
   const [started, setStarted] = useState(false)
   const [finishing, setFinishing] = useState(false)
@@ -42,7 +45,7 @@ export default function Workout() {
       </div>
     )
   }
-  if (!profile) return null
+  if (!profile || !known) return null
 
   const steps = aw.plan.steps
   const done = aw.idx >= steps.length
@@ -75,7 +78,7 @@ export default function Workout() {
     )
   }
 
-  return <Player aw={aw} profile={profile} update={update} onFinish={() => setFinishing(true)} />
+  return <Player aw={aw} profile={profile} known={known} update={update} onFinish={() => setFinishing(true)} />
 }
 
 function effectiveStep(aw: ActiveWorkout, i: number): WorkoutStep {
@@ -94,11 +97,13 @@ function nextWork(aw: ActiveWorkout, from: number) {
 function Player({
   aw,
   profile,
+  known,
   update,
   onFinish,
 }: {
   aw: ActiveWorkout
   profile: UserProfile
+  known: Set<string>
   update: (fn: (w: ActiveWorkout) => ActiveWorkout) => void
   onFinish: () => void
 }) {
@@ -111,6 +116,10 @@ function Player({
   const [reps, setReps] = useState(0)
   const [assist, setAssist] = useState<string>('')
   const announced = useRef<string>('')
+  const [showHow, setShowHow] = useState(false)
+  const [restHow, setRestHow] = useState(false)
+  const pausedByHow = useRef(false)
+  const isNew = useCallback((id: string) => !known.has(id) && !aw.logs.some((l) => l.exerciseId === id), [known, aw.logs])
   const voice = profile.voice
   const sounds = profile.sounds
   const say = useCallback((t: string) => voice && speak(t), [voice])
@@ -125,9 +134,13 @@ function Player({
     if (announced.current === key) return
     announced.current = key
     setPaused(null)
+    pausedByHow.current = false
     if (step.kind === 'rest') {
       setRestEnd(Date.now() + step.sec * 1000)
       const ni = nextWork(aw, aw.idx + 1)
+      const upcoming = ni >= 0 ? aw.plan.steps[ni] : null
+      setShowHow(false)
+      setRestHow(upcoming?.kind === 'work' && isNew(upcoming.exerciseId))
       const n = ni >= 0 ? describeStep(effectiveStep(aw, ni), profile.bodyweightKg) : null
       const nStep = ni >= 0 ? aw.plan.steps[ni] : null
       const isFiller = nStep?.kind === 'work' && nStep.filler
@@ -138,6 +151,8 @@ function Player({
       )
     } else {
       setRestEnd(null)
+      setRestHow(false)
+      setShowHow(isNew(step.exerciseId))
       setReps(step.target)
       setAssist('')
       const d = describeStep(step, profile.bodyweightKg)
@@ -147,7 +162,17 @@ function Player({
       // Fillers in reps run on a fixed time box so the session keeps flowing hands-free.
       setFillerEnd(step.filler && step.mode === 'reps' ? Date.now() + (EXERCISE_BY_ID[step.exerciseId]?.workSec ?? 30) * 1000 + 5000 : null)
     }
-  }, [aw, step, say, profile.bodyweightKg])
+  }, [aw, step, say, profile.bodyweightKg, isNew])
+
+  // Reading the how-to on a new exercise pauses the timers.
+  useEffect(() => {
+    if (!showHow || paused != null) return
+    const end = timed?.endAt ?? fillerEnd
+    if (end) {
+      setPaused(end - Date.now())
+      pausedByHow.current = true
+    }
+  }, [showHow, timed, fillerEnd, paused])
 
   // --- clock ---
   useEffect(() => {
@@ -235,6 +260,14 @@ function Player({
     }
   }, [now, timed, step, paused, bip, voice, advance, workLog])
 
+  const closeHow = () => {
+    setShowHow(false)
+    if (pausedByHow.current && paused != null) {
+      pausedByHow.current = false
+      togglePause()
+    }
+  }
+
   const togglePause = () => {
     if (paused != null) {
       if (restEnd != null) setRestEnd(Date.now() + paused)
@@ -298,6 +331,12 @@ function Player({
               <div className="muted small">{nextIsFiller ? 'Pendant ce repos' : 'Ensuite'}</div>
               <div style={{ fontWeight: 700, fontSize: '1.15rem' }}>{nextDesc.title}</div>
               <div>{nextDesc.target}</div>
+              {ni >= 0 && aw.plan.steps[ni].kind === 'work' && (
+                <>
+                  <button className="btn-ghost small" onClick={() => setRestHow((v) => !v)}>{restHow ? 'Masquer' : '? Comment faire'}</button>
+                  {restHow && <div style={{ textAlign: 'left' }}><HowToCard exerciseId={(aw.plan.steps[ni] as { exerciseId: string }).exerciseId} /></div>}
+                </>
+              )}
             </div>
           )}
           {askRir && (
@@ -322,6 +361,15 @@ function Player({
           {step.filler && <div className="phase rest">Pendant le repos</div>}
           {step.setNumber === 0 && <div className="phase">Échauffement</div>}
           <div className="player-ex">{d!.title}</div>
+          {showHow ? (
+            <div className="card">
+              {isNew(step.exerciseId) && <div className="badge" style={{ marginBottom: 6 }}>Nouvel exercice{paused != null ? ' · minuteur en pause' : ''}</div>}
+              <HowToCard exerciseId={step.exerciseId} />
+              <button className="btn-primary" style={{ width: '100%', marginTop: 8 }} onClick={closeHow}>Compris</button>
+            </div>
+          ) : (
+            <button className="btn-ghost small" onClick={() => setShowHow(true)}>? Comment faire</button>
+          )}
           <div className="muted" style={{ textAlign: 'center' }}>
             {step.setNumber > 0 && `Série ${step.setNumber}/${step.totalSets}`}
             {ex?.perSide && ' · par côté'}

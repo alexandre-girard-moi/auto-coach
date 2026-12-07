@@ -93,10 +93,13 @@ export default function Today() {
                 .filter((b) => !EXERCISE_BY_ID[b.main]?.warmup)
                 .map((b, i) => (
                   <li key={i}>
-                    <b>{EXERCISE_BY_ID[b.main]?.name}</b> · {b.sets} série{b.sets > 1 ? 's' : ''}
+                    <Link to={`/exercises/${b.main}`}><b>{EXERCISE_BY_ID[b.main]?.name}</b></Link> · {b.sets} série{b.sets > 1 ? 's' : ''}
                     {b.filler && (
                       <div className="muted">
-                        Pendant le repos : {b.filler.split(',').map((f) => EXERCISE_BY_ID[f]?.name).join(', ')}
+                        Pendant le repos :{' '}
+                        {b.filler.split(',').map((f, j) => (
+                          <span key={f}>{j > 0 && ', '}<Link to={`/exercises/${f}`}>{EXERCISE_BY_ID[f]?.name}</Link></span>
+                        ))}
                       </div>
                     )}
                   </li>

@@ -190,3 +190,7 @@ th { color: var(--muted); font-weight: 600; font-size: 0.8rem; }
 td input { min-height: 36px; padding: 6px; }
 
 .chart-wrap { width: 100%; height: 220px; }
+
+.howto ol { padding-left: 20px; margin: 6px 0; }
+.howto li { margin: 4px 0; }
+.howto p { margin: 6px 0; }

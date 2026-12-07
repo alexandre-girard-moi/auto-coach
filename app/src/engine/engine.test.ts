@@ -134,3 +134,10 @@ describe('deload', () => {
     expect(r.explanation.join(' ')).toMatch(/décharge/)
   })
 })
+
+describe('catalogue', () => {
+  it('every exercise has a how-to', async () => {
+    const { HOWTO } = await import('../data/howto')
+    for (const e of EXERCISES) expect(HOWTO[e.id], e.id).toBeDefined()
+  })
+})

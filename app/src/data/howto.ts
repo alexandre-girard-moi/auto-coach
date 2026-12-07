@@ -1,0 +1,206 @@
+/**
+ * Step-by-step instructions per exercise, shown in the player ("Comment faire ?")
+ * and on the exercise page. `video` is a YouTube search query (no hard-coded video that could disappear).
+ */
+export interface HowTo {
+  setup: string // position de départ
+  steps: string[] // le mouvement
+  mistakes?: string[] // erreurs fréquentes
+  easier?: string
+  harder?: string
+  video: string
+}
+
+export const HOWTO: Record<string, HowTo> = {
+  'warmup-general': {
+    setup: 'Debout, bras le long du corps.',
+    steps: [
+      '20 s de grands cercles de bras vers l’avant puis vers l’arrière.',
+      '20 s de haussements et rotations d’épaules.',
+      '20 s à ouvrir/fermer les mains vite, puis rotations de poignets.',
+      '10 squats et quelques balancements de jambes pour finir.',
+    ],
+    video: 'échauffement épaules escalade',
+  },
+  'scap-pullup': {
+    setup: 'Suspendu à la barre, prise un peu plus large que les épaules, bras tendus, corps relâché.',
+    steps: [
+      'Sans plier les coudes, tire les épaules vers le bas (loin des oreilles) : le corps monte de quelques centimètres.',
+      'Tiens 1 s en haut, omoplates serrées et basses.',
+      'Redescends lentement jusqu’à être de nouveau bien suspendu.',
+    ],
+    mistakes: ['Plier les coudes (ce n’est pas une traction)', 'Aller trop vite'],
+    video: 'scapular pull up tutorial',
+  },
+  'weighted-pullup': {
+    setup: 'Sac à dos lesté bien serré sur le dos (ou ceinture). Prise en pronation (paumes vers l’avant), largeur d’épaules.',
+    steps: [
+      'Départ bras tendus, épaules engagées (légèrement tirées vers le bas).',
+      'Tire jusqu’à ce que le menton passe la barre, poitrine vers la barre.',
+      'Redescends en contrôle (~2 s) jusqu’aux bras tendus.',
+      'Arrête la série quand il te reste 1–2 reps en réserve : jamais d’échec.',
+    ],
+    mistakes: ['Se balancer / donner un coup de jambes', 'Demi-amplitude', 'Sac qui ballotte (serre les sangles)'],
+    video: 'weighted pull up technique',
+  },
+  'max-nohang': {
+    setup:
+      'Penta accroché à la charge (sac/poids) ou suspendu, pieds au sol sur une balance. Note la lecture de la balance bras relâchés : c’est ton poids.',
+    steps: [
+      'Place les doigts sur la prise (semi-arqué : 2e phalange à ~90°, pouce libre).',
+      'Mets en charge progressivement en 1–2 s, sans à-coup, en poussant sur les jambes le moins possible.',
+      'Tiens 10 s à un effort de ~8/10 (tu pourrais tenir ~3 s de plus).',
+      'Lis la balance pendant l’effort : charge sur les doigts = ton poids − lecture.',
+    ],
+    mistakes: ['Arquer complètement (pouce sur l’index)', 'Charger d’un coup', 'Changer de trou d’une séance à l’autre'],
+    video: 'no hang device lifting edge technique',
+  },
+  lockoff: {
+    setup: 'Suspendu à la barre, prise en supination ou pronation.',
+    steps: ['Monte en traction complète.', 'Redescends jusqu’à avoir les coudes à 90° et bloque la position 5–8 s.', 'Remonte puis bloque à 120° (bras presque tendus).'],
+    mistakes: ['Épaules qui remontent vers les oreilles'],
+    video: 'lock off training climbing',
+  },
+  'archer-pullup': {
+    setup: 'Prise très large sur la barre.',
+    steps: ['Tire vers une main en gardant l’autre bras tendu sur la barre.', 'Redescends contrôlé.', 'Alterne les côtés.'],
+    easier: 'Le bras tendu peut aider davantage.',
+    video: 'archer pull up tutorial',
+  },
+  'explosive-pullup': {
+    setup: 'Suspendu bras tendus, prise largeur d’épaules, gainé.',
+    steps: [
+      'Tire le plus vite possible, en visant la poitrine (ou le bas du sternum) à la barre.',
+      'Contrôle la descente, marque une demi-seconde bras tendus, recommence.',
+      'Dès que la vitesse baisse, arrête la série.',
+    ],
+    mistakes: ['Utiliser l’élan des jambes', 'Faire des reps lentes en fin de série'],
+    harder: 'Lâcher brièvement la barre en haut (clap pull-up).',
+    video: 'explosive pull up chest to bar',
+  },
+  'light-nohang': {
+    setup: 'Penta, trous de 2 mm, pieds au sol (sur la balance si tu l’as).',
+    steps: [
+      'Monte la charge doucement en 2 s, effort très modéré (3–4/10).',
+      'Tiens 10 s, relâche 10 s, répète selon la consigne.',
+      'Prises à 2 doigts (majeur-index, majeur-annulaire) : encore plus léger, main ouverte.',
+    ],
+    mistakes: ['Monter en intensité « parce que c’est facile »', 'Continuer avec une gêne dans un doigt'],
+    video: 'abrahangs protocol emil abrahamsson',
+  },
+  'grip-ring': {
+    setup: 'Anneau dans la main.',
+    steps: ['Serre l’anneau 1–2 s, relâche lentement.'],
+    video: 'grip ring exercise',
+  },
+  'hollow-body': {
+    setup: 'Allongé sur le dos, bras tendus au-dessus de la tête.',
+    steps: [
+      'Plaque le bas du dos au sol (c’est le point clé).',
+      'Décolle épaules et jambes tendues de quelques centimètres : le corps forme une banane.',
+      'Tiens la position en respirant normalement.',
+    ],
+    mistakes: ['Bas du dos qui se creuse et décolle', 'Retenir sa respiration'],
+    easier: 'Genoux pliés et/ou bras le long du corps.',
+    harder: 'Bras et jambes plus près du sol.',
+    video: 'hollow body hold tutorial',
+  },
+  'dead-bug': {
+    setup: 'Sur le dos, bras tendus vers le plafond, genoux pliés à 90° au-dessus des hanches.',
+    steps: [
+      'Bas du dos plaqué au sol.',
+      'Descends lentement le bras droit derrière la tête et la jambe gauche vers le sol (sans toucher).',
+      'Reviens, puis l’autre côté. Expire en descendant.',
+    ],
+    mistakes: ['Dos qui se décolle', 'Aller vite'],
+    video: 'dead bug exercise',
+  },
+  'side-plank': {
+    setup: 'Sur le côté, en appui sur un avant-bras (coude sous l’épaule), jambes tendues.',
+    steps: ['Monte le bassin pour aligner chevilles, hanches et épaules.', 'Tiens la position, puis change de côté.'],
+    easier: 'Genoux au sol.',
+    video: 'side plank form',
+  },
+  'l-sit': {
+    setup: 'Assis au sol (ou entre deux chaises solides), mains à plat à côté des hanches.',
+    steps: ['Pousse fort dans les mains pour décoller les fesses.', 'Garde les jambes tendues devant toi (ou genoux pliés).', 'Épaules basses, tiens la position.'],
+    easier: 'Un pied au sol, ou genoux repliés contre la poitrine.',
+    video: 'L sit progression beginner',
+  },
+  'hanging-knee-raise': {
+    setup: 'Suspendu à la barre, bras tendus, épaules engagées.',
+    steps: ['Monte les genoux vers la poitrine en enroulant le bassin.', 'Redescends lentement sans balancer.'],
+    mistakes: ['Prendre de l’élan'],
+    harder: 'Jambes tendues (toes-to-bar).',
+    video: 'hanging knee raise form',
+  },
+  pushup: {
+    setup: 'Mains au sol un peu plus larges que les épaules, corps gainé en planche.',
+    steps: ['Descends la poitrine près du sol, coudes à ~45° du corps.', 'Pousse pour remonter bras tendus.', 'Garde 2 reps en réserve.'],
+    mistakes: ['Bassin qui s’affaisse', 'Coudes à 90° du corps'],
+    easier: 'Mains surélevées (table, banc).',
+    harder: 'Pieds surélevés ou sac lesté.',
+    video: 'perfect push up form',
+  },
+  'pike-pushup': {
+    setup: 'Position de pompe, puis monte les fesses pour faire un V inversé (corps plié aux hanches).',
+    steps: ['Plie les coudes pour amener le haut de la tête vers le sol, entre les mains.', 'Pousse pour remonter.'],
+    easier: 'Mains plus loin des pieds.',
+    harder: 'Pieds surélevés sur une chaise.',
+    video: 'pike push up tutorial',
+  },
+  'band-external-rotation': {
+    setup: 'Élastique attaché à hauteur du nombril (poignée de porte), sur le côté. Coude collé au flanc, plié à 90°, avant-bras devant le ventre.',
+    steps: [
+      'Garde le coude collé au corps.',
+      'Tourne l’avant-bras vers l’extérieur (comme une porte qui s’ouvre) contre l’élastique.',
+      'Reviens lentement. Change de côté.',
+    ],
+    mistakes: ['Décoller le coude', 'Élastique trop dur'],
+    video: 'band external rotation shoulder',
+  },
+  ytw: {
+    setup: 'Allongé sur le ventre, front posé au sol (ou sur une serviette), bras devant.',
+    steps: [
+      'Y : bras tendus en diagonale au-dessus de la tête (forme de Y), pouces vers le haut, décolle les bras du sol 2 s.',
+      'T : bras écartés sur les côtés (forme de T), décolle-les 2 s en serrant les omoplates.',
+      'W : coudes pliés, mains au niveau des épaules (forme de W), décolle coudes et mains 2 s.',
+      'Enchaîne Y-T-W = 1 rep. Pas besoin de charge.',
+    ],
+    mistakes: ['Lever la tête ou cambrer le dos', 'Hausser les épaules'],
+    video: 'prone Y T W exercise',
+  },
+  'band-face-pull': {
+    setup: 'Élastique attaché à hauteur du visage, tiens-le à deux mains, bras tendus devant.',
+    steps: ['Tire l’élastique vers ton front en écartant les coudes vers l’extérieur et vers le haut.', 'Finis mains à côté des oreilles, pouces vers l’arrière.', 'Reviens lentement.'],
+    video: 'band face pull',
+  },
+  'finger-extension': {
+    setup: 'Un élastique (élastique de bureau épais ou bande spéciale) autour des 5 doigts, au niveau des ongles.',
+    steps: ['Ouvre la main au maximum contre l’élastique.', 'Reviens lentement. Enchaîne les reps.'],
+    easier: 'Élastique plus fin.',
+    video: 'finger extensor band exercise climbers',
+  },
+  'wrist-extension': {
+    setup: 'Avant-bras posé sur la cuisse ou une table, paume vers le bas, poignet dans le vide, petit poids en main (bouteille d’eau).',
+    steps: ['Relève le dos de la main vers le plafond.', 'Redescends lentement (3 s).'],
+    video: 'reverse wrist curl',
+  },
+  'shoulder-mobility': {
+    setup: 'Debout, un élastique, une serviette ou un bâton tenu à deux mains, prise large.',
+    steps: ['Passe le bâton de devant à derrière toi bras tendus, puis reviens (10 fois).', 'Étirement pectoraux contre un chambranle de porte, 30 s par côté.', 'Étirement dorsal : mains sur une table, recule en poussant la poitrine vers le sol, 30 s.'],
+    video: 'shoulder dislocates band mobility',
+  },
+  'forearm-mobility': {
+    setup: 'Debout ou assis.',
+    steps: ['Bras tendu, paume vers le haut, tire doucement les doigts vers toi 20 s, puis paume vers le bas 20 s.', 'Glissements tendineux : poing, crochet, table, main plate, 10 fois.', 'Tout doux : aucune douleur.'],
+    video: 'tendon gliding exercises',
+  },
+  'hip-mobility': {
+    setup: 'Au sol.',
+    steps: ['Fente basse genou au sol, 40 s par côté.', 'Position grenouille (genoux écartés, à 4 pattes), recule les fesses 60 s.', 'Squat profond tenu 60 s.'],
+    video: 'hip mobility climbing',
+  },
+}
+
+export const videoUrl = (q: string) => `https://www.youtube.com/results?search_query=${encodeURIComponent(q)}`

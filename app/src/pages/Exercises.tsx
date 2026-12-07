@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { EXERCISES, EXERCISE_BY_ID } from '../data/exercises'
+import { HowToCard } from '../components/HowToCard'
 import { STRUCTURE_LABEL } from '../domain/structures'
 import type { ExerciseTag, StructureId } from '../domain/types'
 import { exerciseHistory, estimateAdded1RM } from '../engine/progression'
@@ -17,6 +18,8 @@ const FILTERS: { id: ExerciseTag; label: string }[] = [
   { id: 'epaules', label: 'Épaules' },
   { id: 'recuperation', label: 'Récupération' },
 ]
+
+const EQUIP_LABEL: Record<string, string> = { pullupBar: 'barre de traction', penta: 'Penta', weights: 'lest', band: 'élastique', gripRing: 'anneau', scale: 'balance', floor: 'sol / rien' }
 
 const INTENSITY = { max: 'Maximale', power: 'Puissance', moderate: 'Modérée', light: 'Légère' }
 
@@ -77,11 +80,13 @@ export function ExerciseDetail() {
         <div><b>Intensité :</b> {INTENSITY[e.intensity]} · <b>Difficulté :</b> {e.difficulty}/5</div>
         <div><b>Séries :</b> {e.defaultSets} · <b>{e.mode === 'time' ? 'Durée' : 'Reps'} :</b> {e.targetMin}–{e.targetMax}{e.mode === 'time' ? ' s' : ''}{e.repeats ? ` × ${e.repeats}` : ''}</div>
         <div><b>Repos :</b> {e.restSec} s (minimum {e.minRestSec} s){e.rir != null ? ` · garder ${e.rir} rep(s) en réserve` : ''}</div>
-        <div><b>Matériel :</b> {e.equipment.join(', ')}</div>
+        <div><b>Matériel :</b> {e.equipment.map((q) => EQUIP_LABEL[q]).join(', ')}</div>
         <div><b>Sollicite :</b> {(Object.entries(e.structures) as [StructureId, number][]).sort((a, b) => b[1] - a[1]).map(([k, w]) => `${STRUCTURE_LABEL[k]} ${Math.round(w * 100)} %`).join(', ') || '—'}</div>
         {e.prerequisites && <div><b>Prérequis :</b> {e.prerequisites}</div>}
       </div>
-      {e.cues.length > 0 && (<><h3>Technique</h3><ul className="reasons">{e.cues.map((c, i) => <li key={i}>{c}</li>)}</ul></>)}
+      <h3>Comment faire</h3>
+      <div className="card"><HowToCard exerciseId={e.id} /></div>
+      {e.cues.length > 0 && (<><h3>Points clés</h3><ul className="reasons">{e.cues.map((c, i) => <li key={i}>{c}</li>)}</ul></>)}
       {e.stopSignals.length > 0 && (<><h3>Signaux d’arrêt</h3><ul className="reasons">{e.stopSignals.map((c, i) => <li key={i}>{c}</li>)}</ul></>)}
       {e.variants && (<><h3>Protocole</h3><ul className="reasons">{e.variants.map((v, i) => <li key={i}>{v.label}{v.repeats ? ` × ${v.repeats}` : ''}</li>)}</ul></>)}
 

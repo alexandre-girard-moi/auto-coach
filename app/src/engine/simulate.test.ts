@@ -1,0 +1,52 @@
+import { expect, it } from 'vitest'
+import { DEFAULT_PROFILE } from '../data/defaultProfile'
+import { EXERCISES } from '../data/exercises'
+import { DEFAULT_RULES } from '../data/rules'
+import type { ActivitySession, ExerciseSet, PlannedClimb } from '../domain/types'
+import { dayKey } from './context'
+import { recommend } from './recommend'
+
+// Simulate a user who follows every recommendation, climbing Tue + Sat (planned the day before).
+it('6-week simulation stays balanced and safe', () => {
+  const foci: string[] = []
+  const sessions: ActivitySession[] = []
+  const sets: ExerciseSet[] = []
+  const planned: PlannedClimb[] = []
+  let id = 1
+  const start = new Date('2026-11-02T18:00:00') // Monday
+  const out: string[] = []
+  for (let d = 0; d < 42; d++) {
+    const now = new Date(start.getTime() + d * 86400000)
+    const dow = now.getDay()
+    const tomorrow = new Date(now.getTime() + 86400000)
+    if ([2, 6].includes(tomorrow.getDay())) planned.push({ date: dayKey(tomorrow) })
+    if ([2, 6].includes(dow) && !planned.some((p) => p.date === dayKey(now))) planned.push({ date: dayKey(now) })
+    const r = recommend({ now, sessions, sets, wellness: [], planned, profile: DEFAULT_PROFILE, rules: DEFAULT_RULES, exercises: EXERCISES })
+    let line = `${dayKey(now)} ${['D','L','M','M','J','V','S'][dow]} ${r.focus.padEnd(15)}`
+    if (r.focus === 'climbing') {
+      sessions.push({ id: id++, date: now.toISOString(), type: 'climbing', durationMin: 120, rpe: 8, pain: [], climbing: { sessionType: 'force', fingerFeel: 2, forearmFatigue: 3, warmupIncluded: true } })
+    } else if (r.plan) {
+      const sid = id++
+      sessions.push({ id: sid, date: now.toISOString(), type: r.focus === 'lightFingers' ? 'fingersLight' : 'training', focus: r.focus, durationMin: r.plan.estimatedMin, rpe: r.focus === 'lightFingers' || r.focus === 'activeRecovery' ? 3 : 8, pain: [] })
+      for (const s of r.plan.steps) if (s.kind === 'work' && s.setNumber > 0)
+        sets.push({ sessionId: sid, exerciseId: s.exerciseId, setNumber: s.setNumber, reps: s.mode === 'reps' ? 5 : s.repeats, durationSec: s.mode === 'time' ? s.target : undefined, loadKg: s.loadKg, rir: 1, variant: s.variant })
+      const main = r.plan.blocks.filter((b) => !['warmup-general', 'scap-pullup'].includes(b.main)).map((b) => b.main).join('+')
+      const pull = r.plan.steps.find((s) => s.kind === 'work' && s.exerciseId === 'weighted-pullup' && s.setNumber === 1)
+      line += ` ${r.plan.estimatedMin}min ${main}${pull && pull.kind === 'work' ? ` @${pull.loadKg}kg x${pull.target}` : ''}`
+    }
+    out.push(line)
+    foci.push(r.focus)
+  }
+  if (process.env.SIM_PRINT) console.log(out.join('\n'))
+  // Never heavy work the day before a climb, never two heavy pulling days in a row.
+  foci.forEach((f, i) => {
+    if (foci[i + 1] === 'climbing') expect(['maxStrength', 'power']).not.toContain(f)
+    if (['maxStrength', 'power'].includes(f)) expect(['maxStrength', 'power']).not.toContain(foci[i + 1])
+  })
+  const count = (f: string) => foci.filter((x) => x === f).length
+  expect(count('climbing')).toBe(12)
+  expect(count('power')).toBeGreaterThanOrEqual(1)
+  expect(count('maxStrength')).toBeGreaterThanOrEqual(4)
+  expect(count('rest')).toBeGreaterThanOrEqual(6)
+  expect(count('lightFingers')).toBeLessThanOrEqual(6 * DEFAULT_PROFILE.lightFingersPerWeek)
+})

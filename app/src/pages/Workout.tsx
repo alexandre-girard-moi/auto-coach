@@ -1,0 +1,486 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
+import { getProfile, saveSessionWithSets } from '../db/db'
+import { EXERCISE_BY_ID } from '../data/exercises'
+import { STRUCTURES } from '../domain/structures'
+import type { PainReport, StructureId, UserProfile, WorkoutStep } from '../domain/types'
+import { loadActive, saveActive, type ActiveWorkout } from '../lib/activeWorkout'
+import { beep, keepAwake, speak, unlockAudio, vibrate } from '../lib/audio'
+import { describeStep, fmtClock, fmtKg } from '../lib/format'
+import { useLiveQuery } from 'dexie-react-hooks'
+
+type TimedPhase = { phase: 'ready' | 'hang' | 'between'; rep: number; endAt: number }
+
+const READY_SEC = 5
+
+export default function Workout() {
+  const nav = useNavigate()
+  const profile = useLiveQuery(getProfile)
+  const [aw, setAw] = useState<ActiveWorkout | null>(() => loadActive())
+  const [started, setStarted] = useState(false)
+  const [finishing, setFinishing] = useState(false)
+
+  const update = useCallback((fn: (w: ActiveWorkout) => ActiveWorkout) => {
+    setAw((prev) => {
+      if (!prev) return prev
+      const next = fn(prev)
+      saveActive(next)
+      return next
+    })
+  }, [])
+
+  useEffect(() => {
+    if (started) void keepAwake(true)
+    return () => void keepAwake(false)
+  }, [started])
+
+  if (!aw) {
+    return (
+      <div className="stack">
+        <h1>Pas de séance en cours</h1>
+        <button className="btn-primary btn-big" onClick={() => nav('/')}>Retour</button>
+      </div>
+    )
+  }
+  if (!profile) return null
+
+  const steps = aw.plan.steps
+  const done = aw.idx >= steps.length
+  if (done || finishing) return <Summary aw={aw} onSaved={() => nav('/')} onBack={() => setFinishing(false)} />
+
+  if (!started) {
+    return (
+      <div className="player">
+        <h1>{aw.plan.title}</h1>
+        <p className="muted">~{aw.plan.estimatedMin} min · {steps.filter((s) => s.kind === 'work').length} séries</p>
+        <ul className="reasons">
+          {aw.plan.notes.map((n, i) => <li key={i}>{n}</li>)}
+        </ul>
+        <div className="info">
+          Mode mains libres : le minuteur enchaîne tout seul, une voix annonce chaque exercice. Pour les séries en
+          répétitions, appuie juste sur « Série faite ». Pose ton téléphone, monte le son.
+        </div>
+        <div className="player-main" />
+        <button
+          className="btn-primary btn-big"
+          onClick={() => {
+            unlockAudio()
+            setStarted(true)
+          }}
+        >
+          {aw.idx > 0 ? 'Reprendre' : 'C’est parti'}
+        </button>
+        <button className="btn-ghost" onClick={() => { saveActive(null); nav('/') }}>Abandonner la séance</button>
+      </div>
+    )
+  }
+
+  return <Player aw={aw} profile={profile} update={update} onFinish={() => setFinishing(true)} />
+}
+
+function effectiveStep(aw: ActiveWorkout, i: number): WorkoutStep {
+  const s = aw.plan.steps[i]
+  if (s?.kind === 'work' && s.setNumber > 0 && aw.loadOverride[s.exerciseId] != null) {
+    return { ...s, loadKg: aw.loadOverride[s.exerciseId] }
+  }
+  return s
+}
+
+function nextWork(aw: ActiveWorkout, from: number) {
+  for (let i = from; i < aw.plan.steps.length; i++) if (aw.plan.steps[i].kind === 'work') return i
+  return -1
+}
+
+function Player({
+  aw,
+  profile,
+  update,
+  onFinish,
+}: {
+  aw: ActiveWorkout
+  profile: UserProfile
+  update: (fn: (w: ActiveWorkout) => ActiveWorkout) => void
+  onFinish: () => void
+}) {
+  const step = effectiveStep(aw, aw.idx)
+  const [now, setNow] = useState(Date.now())
+  const [restEnd, setRestEnd] = useState<number | null>(null)
+  const [timed, setTimed] = useState<TimedPhase | null>(null)
+  const [fillerEnd, setFillerEnd] = useState<number | null>(null)
+  const [paused, setPaused] = useState<number | null>(null) // remaining ms when paused
+  const [reps, setReps] = useState(0)
+  const [assist, setAssist] = useState<string>('')
+  const announced = useRef<string>('')
+  const voice = profile.voice
+  const sounds = profile.sounds
+  const say = useCallback((t: string) => voice && speak(t), [voice])
+  const bip = useCallback((f = 880, ms = 160) => sounds && beep(f, ms), [sounds])
+
+  const total = aw.plan.steps.length
+  const ex = step.kind === 'work' ? EXERCISE_BY_ID[step.exerciseId] : undefined
+
+  // --- enter a step ---
+  useEffect(() => {
+    const key = `${aw.idx}`
+    if (announced.current === key) return
+    announced.current = key
+    setPaused(null)
+    if (step.kind === 'rest') {
+      setRestEnd(Date.now() + step.sec * 1000)
+      const ni = nextWork(aw, aw.idx + 1)
+      const n = ni >= 0 ? describeStep(effectiveStep(aw, ni), profile.bodyweightKg) : null
+      const nStep = ni >= 0 ? aw.plan.steps[ni] : null
+      const isFiller = nStep?.kind === 'work' && nStep.filler
+      say(
+        step.sec <= 20 && n
+          ? `Ensuite : ${n.speech}`
+          : `Repos ${Math.round(step.sec / 60) >= 1 ? `${Math.round((step.sec / 60) * 2) / 2} minute${step.sec >= 120 ? 's' : ''}` : `${step.sec} secondes`}.${isFiller && n ? ` Pendant ce temps : ${n.title}.` : ''}`,
+      )
+    } else {
+      setRestEnd(null)
+      setReps(step.target)
+      setAssist('')
+      const d = describeStep(step, profile.bodyweightKg)
+      say(d.speech)
+      if (step.mode === 'time') setTimed({ phase: 'ready', rep: 1, endAt: Date.now() + READY_SEC * 1000 })
+      else setTimed(null)
+      // Fillers in reps run on a fixed time box so the session keeps flowing hands-free.
+      setFillerEnd(step.filler && step.mode === 'reps' ? Date.now() + (EXERCISE_BY_ID[step.exerciseId]?.workSec ?? 30) * 1000 + 5000 : null)
+    }
+  }, [aw, step, say, profile.bodyweightKg])
+
+  // --- clock ---
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 200)
+    return () => clearInterval(t)
+  }, [])
+
+  const advance = useCallback(
+    (log?: ActiveWorkout['logs'][number]) => {
+      update((w) => {
+        const logs = log ? [...w.logs, log] : w.logs
+        return { ...w, logs, idx: w.idx + 1 }
+      })
+    },
+    [update],
+  )
+
+  const workLog = useCallback(
+    (extra: Partial<ActiveWorkout['logs'][number]> = {}) => {
+      if (step.kind !== 'work') return undefined
+      const assistKg = assist !== '' ? Number(assist.replace(',', '.')) : undefined
+      const fingerLoad = assistKg != null && !Number.isNaN(assistKg) ? Math.round((profile.bodyweightKg - assistKg) * 10) / 10 : undefined
+      return {
+        exerciseId: step.exerciseId,
+        setNumber: step.setNumber,
+        reps: step.mode === 'reps' ? reps : step.repeats,
+        durationSec: step.mode === 'time' ? step.target : undefined,
+        loadKg: step.exerciseId === 'weighted-pullup' ? step.loadKg : fingerLoad ?? undefined,
+        assistKg,
+        variant: step.variant,
+        ...extra,
+      }
+    },
+    [step, reps, assist, profile.bodyweightKg],
+  )
+
+  // --- rest countdown ---
+  useEffect(() => {
+    if (step.kind !== 'rest' || restEnd == null || paused != null) return
+    const left = (restEnd - now) / 1000
+    const ni = nextWork(aw, aw.idx + 1)
+    if (left <= 10.2 && left > 9.8 && step.sec > 25 && ni >= 0) {
+      say(`Dans 10 secondes : ${describeStep(effectiveStep(aw, ni), profile.bodyweightKg).speech}`)
+    }
+    if (left <= 3 && left > 0 && Math.abs(left - Math.round(left)) < 0.11) bip(660, 120)
+    if (left <= 0) {
+      bip(1046, 350)
+      vibrate(300)
+      advance()
+    }
+  }, [now, restEnd, step, paused, aw, advance, bip, say, profile.bodyweightKg])
+
+  // --- filler time box ---
+  useEffect(() => {
+    if (fillerEnd == null || paused != null || step.kind !== 'work') return
+    if (now >= fillerEnd) {
+      setFillerEnd(null)
+      bip(1046, 250)
+      advance(workLog())
+    }
+  }, [now, fillerEnd, paused, step, advance, workLog, bip])
+
+  // --- timed work state machine ---
+  useEffect(() => {
+    if (step.kind !== 'work' || step.mode !== 'time' || !timed || paused != null) return
+    const left = (timed.endAt - now) / 1000
+    const reps = step.repeats ?? 1
+    if (left <= 3 && left > 0 && Math.abs(left - Math.round(left)) < 0.11 && timed.phase !== 'hang') bip(660, 120)
+    if (left > 0) return
+    if (timed.phase === 'ready' || timed.phase === 'between') {
+      bip(1046, 300)
+      vibrate(200)
+      if (timed.phase === 'ready' && voice) speak('Go')
+      setTimed({ phase: 'hang', rep: timed.rep, endAt: Date.now() + step.target * 1000 })
+    } else if (timed.phase === 'hang') {
+      bip(523, 400)
+      vibrate([100, 80, 100])
+      if (timed.rep < reps) {
+        setTimed({ phase: 'between', rep: timed.rep + 1, endAt: Date.now() + (step.repeatRest ?? 10) * 1000 })
+      } else {
+        setTimed(null)
+        if (voice) speak('Terminé')
+        advance(workLog())
+      }
+    }
+  }, [now, timed, step, paused, bip, voice, advance, workLog])
+
+  const togglePause = () => {
+    if (paused != null) {
+      if (restEnd != null) setRestEnd(Date.now() + paused)
+      if (timed) setTimed({ ...timed, endAt: Date.now() + paused })
+      if (fillerEnd != null) setFillerEnd(Date.now() + paused)
+      setPaused(null)
+    } else {
+      const end = timed?.endAt ?? fillerEnd ?? restEnd
+      if (end) setPaused(end - Date.now())
+    }
+  }
+
+  // RIR for the last main loadable/reps set, asked during the following rest.
+  const lastLog = aw.logs[aw.logs.length - 1]
+  const lastEx = lastLog ? EXERCISE_BY_ID[lastLog.exerciseId] : undefined
+  const askRir = step.kind === 'rest' && lastLog && !lastLog.skipped && lastLog.setNumber > 0 && lastEx?.rir != null && lastEx.mode === 'reps' && (lastEx.category === 'maxStrength' || lastEx.category === 'power')
+  const setRir = (rir: number) =>
+    update((w) => {
+      const logs = [...w.logs]
+      logs[logs.length - 1] = { ...logs[logs.length - 1], rir }
+      return { ...w, logs }
+    })
+
+  const changeLoad = (delta: number) => {
+    if (step.kind !== 'work') return
+    const cur = step.loadKg ?? 0
+    const nl = Math.max(0, Math.round((cur + delta) * 100) / 100)
+    update((w) => {
+      const steps = [...w.plan.steps]
+      const s = steps[w.idx]
+      if (s.kind === 'work') steps[w.idx] = { ...s, loadKg: nl }
+      return { ...w, plan: { ...w.plan, steps }, loadOverride: s.kind === 'work' && s.setNumber > 0 ? { ...w.loadOverride, [s.exerciseId]: nl } : w.loadOverride }
+    })
+  }
+
+  const remainingSec = aw.plan.steps.slice(aw.idx).reduce((t, s) => t + (s.kind === 'rest' ? s.sec : 30), 0)
+  const ni = nextWork(aw, aw.idx + (step.kind === 'rest' ? 1 : 1))
+  const nextDesc = ni >= 0 ? describeStep(effectiveStep(aw, ni), profile.bodyweightKg) : null
+  const nextIsFiller = ni >= 0 && aw.plan.steps[ni].kind === 'work' && (aw.plan.steps[ni] as { filler?: boolean }).filler
+
+  const d = step.kind === 'work' ? describeStep(step, profile.bodyweightKg) : null
+  const pausedLeft = paused != null ? paused / 1000 : null
+
+  return (
+    <div className="player">
+      <div className="player-top">
+        <button className="btn-ghost" onClick={onFinish}>Terminer</button>
+        <span className="muted small">~{Math.ceil(remainingSec / 60)} min restantes</span>
+        <button className="btn-ghost" onClick={togglePause} disabled={!restEnd && !timed && fillerEnd == null}>
+          {paused != null ? '▶' : '❚❚'}
+        </button>
+      </div>
+      <div className="progress"><div style={{ width: `${(aw.idx / total) * 100}%` }} /></div>
+
+      {step.kind === 'rest' ? (
+        <div className="player-main">
+          <div className="phase rest">Repos</div>
+          <div className="big-timer">{fmtClock(pausedLeft ?? ((restEnd ?? now) - now) / 1000)}</div>
+          {nextDesc && (
+            <div className="card" style={{ textAlign: 'center' }}>
+              <div className="muted small">{nextIsFiller ? 'Pendant ce repos' : 'Ensuite'}</div>
+              <div style={{ fontWeight: 700, fontSize: '1.15rem' }}>{nextDesc.title}</div>
+              <div>{nextDesc.target}</div>
+            </div>
+          )}
+          {askRir && (
+            <div className="card">
+              <div className="small muted">Combien de reps tu avais encore en réserve ?</div>
+              <div className="chips" style={{ marginTop: 6 }}>
+                {[0, 1, 2, 3, 4].map((r) => (
+                  <button key={r} className={`chip ${lastLog.rir === r ? 'on' : ''}`} onClick={() => setRir(r)}>
+                    {r === 4 ? '4+' : r}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+          <div className="row">
+            <button className="grow" onClick={() => setRestEnd((e) => (e ?? Date.now()) + 30000)}>+30 s</button>
+            <button className="grow" onClick={() => advance()}>Passer le repos</button>
+          </div>
+        </div>
+      ) : (
+        <div className="player-main">
+          {step.filler && <div className="phase rest">Pendant le repos</div>}
+          {step.setNumber === 0 && <div className="phase">Échauffement</div>}
+          <div className="player-ex">{d!.title}</div>
+          <div className="muted" style={{ textAlign: 'center' }}>
+            {step.setNumber > 0 && `Série ${step.setNumber}/${step.totalSets}`}
+            {ex?.perSide && ' · par côté'}
+          </div>
+          {step.note && <div className="warn" style={{ textAlign: 'center' }}>{step.note}</div>}
+
+          {step.mode === 'time' ? (
+            <>
+              <div className="player-target">
+                {step.variant && <b>{step.variant} · </b>}
+                {step.repeats && step.repeats > 1 ? `${step.repeats} × ${step.target} s` : `${step.target} s`}
+              </div>
+              {timed && (
+                <>
+                  <div className={`phase ${timed.phase === 'hang' ? 'work' : 'rest'}`}>
+                    {timed.phase === 'ready' ? 'Prépare-toi' : timed.phase === 'hang' ? 'Tiens !' : 'Relâche'}
+                    {(step.repeats ?? 1) > 1 && ` · ${timed.rep}/${step.repeats}`}
+                  </div>
+                  <div className="big-timer">{fmtClock(pausedLeft ?? (timed.endAt - now) / 1000)}</div>
+                </>
+              )}
+              {ex?.loadable && (
+                <label className="field">
+                  <span>
+                    Balance sous les pieds (kg) – optionnel{step.loadKg != null && `, cible ≈ ${Math.round((profile.bodyweightKg - step.loadKg) * 10) / 10} kg`}
+                  </span>
+                  <input inputMode="decimal" value={assist} onChange={(e) => setAssist(e.target.value)} placeholder="ex. 42" />
+                </label>
+              )}
+              <button onClick={() => advance(workLog())}>Valider maintenant</button>
+            </>
+          ) : (
+            <>
+              <div className="player-target">Objectif : {step.target} reps{ex?.perSide ? ' par côté' : ''}{ex?.rir != null && !step.filler ? ` · garder ${ex.rir} en réserve` : ''}</div>
+              {step.loadKg != null && step.exerciseId === 'weighted-pullup' && (
+                <div className="stepper">
+                  <button onClick={() => changeLoad(-1.25)}>−</button>
+                  <div className="val">{fmtKg(step.loadKg) || '0 kg'}</div>
+                  <button onClick={() => changeLoad(1.25)}>+</button>
+                </div>
+              )}
+              <div className="muted small" style={{ textAlign: 'center' }}>Reps réalisées</div>
+              <div className="stepper">
+                <button onClick={() => setReps((r) => Math.max(0, r - 1))}>−</button>
+                <div className="val">{reps}</div>
+                <button onClick={() => setReps((r) => r + 1)}>+</button>
+              </div>
+              {fillerEnd != null && (
+                <div className="big-timer" style={{ fontSize: '3rem' }}>{fmtClock(pausedLeft ?? (fillerEnd - now) / 1000)}</div>
+              )}
+              <button className="btn-primary btn-big" onClick={() => { bip(880); setFillerEnd(null); advance(workLog()) }}>
+                {fillerEnd != null ? 'Fait ✓' : 'Série faite ✓'}
+              </button>
+            </>
+          )}
+          {ex && ex.cues.length > 0 && (
+            <ul className="reasons small muted">
+              {ex.cues.slice(0, 3).map((c, i) => <li key={i}>{c}</li>)}
+            </ul>
+          )}
+          <button className="btn-ghost" onClick={() => advance(workLog({ skipped: true }))}>Sauter cette série</button>
+        </div>
+      )}
+    </div>
+  )
+}
+
+function Summary({ aw, onSaved, onBack }: { aw: ActiveWorkout; onSaved: () => void; onBack: () => void }) {
+  const elapsed = Math.max(1, Math.round((Date.now() - new Date(aw.startedAt).getTime()) / 60000))
+  const [duration, setDuration] = useState(Math.min(elapsed, 180))
+  const [rpe, setRpe] = useState(aw.plan.focus === 'lightFingers' || aw.plan.focus === 'activeRecovery' ? 3 : 7)
+  const [painZones, setPainZones] = useState<StructureId[]>([])
+  const [painLevel, setPainLevel] = useState(3)
+  const [notes, setNotes] = useState('')
+  const [fatigue, setFatigue] = useState(3)
+  const unfinished = aw.idx < aw.plan.steps.length
+  const doneSets = aw.logs.filter((l) => !l.skipped && l.setNumber > 0).length
+
+  const save = async () => {
+    const pain: PainReport[] = painZones.map((structure) => ({ structure, level: painLevel }))
+    await saveSessionWithSets(
+      {
+        date: aw.startedAt,
+        type: aw.plan.focus === 'lightFingers' ? 'fingersLight' : 'training',
+        focus: aw.plan.focus,
+        title: aw.plan.title,
+        durationMin: duration,
+        rpe,
+        fatigueAfter: fatigue,
+        pain,
+        notes: notes || undefined,
+      },
+      // warm-up sets (setNumber 0) are not stored: they would distort progression
+      aw.logs.filter((l) => l.setNumber > 0),
+    )
+    saveActive(null)
+    onSaved()
+  }
+
+  return (
+    <div className="stack">
+      <h1>Bilan de séance</h1>
+      <p className="muted">{aw.plan.title} · {doneSets} séries réalisées{unfinished ? ' (séance terminée avant la fin)' : ''}</p>
+      {unfinished && <button onClick={onBack}>← Revenir à la séance</button>}
+      <label className="field">
+        <span>Durée (min)</span>
+        <input type="number" value={duration} onChange={(e) => setDuration(Number(e.target.value))} />
+      </label>
+      <div className="field">
+        <span className="muted small">Effort global ressenti (RPE 1–10)</span>
+        <div className="chips">
+          {Array.from({ length: 10 }, (_, i) => i + 1).map((v) => (
+            <button key={v} className={`chip ${rpe === v ? 'on' : ''}`} onClick={() => setRpe(v)}>{v}</button>
+          ))}
+        </div>
+      </div>
+      <div className="field">
+        <span className="muted small">Fatigue après (1 = frais, 5 = vidé)</span>
+        <div className="chips">
+          {[1, 2, 3, 4, 5].map((v) => (
+            <button key={v} className={`chip ${fatigue === v ? 'on' : ''}`} onClick={() => setFatigue(v)}>{v}</button>
+          ))}
+        </div>
+      </div>
+      <div className="field">
+        <span className="muted small">Une douleur ? (laisse vide si non)</span>
+        <div className="chips">
+          {STRUCTURES.filter((s) => s.id !== 'systemic').map((s) => (
+            <button
+              key={s.id}
+              className={`chip ${painZones.includes(s.id) ? 'on' : ''}`}
+              onClick={() => setPainZones((z) => (z.includes(s.id) ? z.filter((x) => x !== s.id) : [...z, s.id]))}
+            >
+              {s.label}
+            </button>
+          ))}
+        </div>
+        {painZones.length > 0 && (
+          <>
+            <div className="muted small" style={{ marginTop: 8 }}>Intensité de la douleur</div>
+            <div className="chips">
+              {Array.from({ length: 10 }, (_, i) => i + 1).map((v) => (
+                <button key={v} className={`chip ${painLevel === v ? 'on' : ''}`} onClick={() => setPainLevel(v)}>{v}</button>
+              ))}
+            </div>
+            <div className="warn" style={{ marginTop: 8 }}>
+              La zone ne sera plus chargée jusqu’à ce que tu indiques que la douleur a disparu. Si elle persiste, consulte un professionnel de santé.
+            </div>
+          </>
+        )}
+      </div>
+      <label className="field">
+        <span>Commentaire</span>
+        <textarea value={notes} onChange={(e) => setNotes(e.target.value)} />
+      </label>
+      <button className="btn-primary btn-big" onClick={save}>Enregistrer</button>
+      <button className="btn-ghost" onClick={() => { if (confirm('Supprimer cette séance sans l’enregistrer ?')) { saveActive(null); onSaved() } }}>
+        Ne pas enregistrer
+      </button>
+    </div>
+  )
+}

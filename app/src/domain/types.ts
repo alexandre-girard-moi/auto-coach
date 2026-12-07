@@ -1,0 +1,258 @@
+// Core domain types. Pure data: no React, no storage concerns.
+
+/** Structures tracked independently by the recovery engine. */
+export type StructureId =
+  | 'fingers' // Doigts et poulies (tendons, poulies)
+  | 'forearms' // Fléchisseurs des doigts et avant-bras (muscles)
+  | 'elbowFlexors' // Biceps, brachial, fléchisseurs du coude
+  | 'pulling' // Grand dorsal et muscles du tirage
+  | 'shoulders' // Épaules et stabilisateurs scapulaires
+  | 'push' // Pectoraux et triceps
+  | 'core' // Tronc et gainage
+  | 'systemic' // Fatigue générale / système nerveux
+
+export type RecoveryStatus = 'available' | 'partial' | 'fatigued' | 'unavailable' | 'pain'
+
+/** Intensity tier of a stimulus: drives recovery time. */
+export type IntensityTier = 'max' | 'power' | 'moderate' | 'light'
+
+export type ExerciseCategory =
+  | 'maxStrength'
+  | 'power'
+  | 'lightFingers'
+  | 'complementary'
+  | 'recovery'
+
+export type ExerciseTag =
+  | 'force'
+  | 'puissance'
+  | 'doigts'
+  | 'gainage'
+  | 'antagonistes'
+  | 'epaules'
+  | 'recuperation'
+  | 'tirage'
+
+export type Equipment =
+  | 'pullupBar'
+  | 'penta'
+  | 'weights' // sac à dos + poids
+  | 'band' // élastique
+  | 'gripRing'
+  | 'scale' // balance (mesure assistance no-hang)
+  | 'floor'
+
+/** How a set is performed: counted reps, or a timed effort. */
+export type SetMode = 'reps' | 'time'
+
+export interface Exercise {
+  id: string
+  name: string
+  category: ExerciseCategory
+  tags: ExerciseTag[]
+  description: string
+  cues: string[] // indications techniques
+  stopSignals: string[] // contre-indications et signaux d'arrêt
+  prerequisites?: string
+  equipment: Equipment[]
+  /** Structure -> involvement 0..1 (1 = main target). */
+  structures: Partial<Record<StructureId, number>>
+  intensity: IntensityTier
+  difficulty: 1 | 2 | 3 | 4 | 5
+  mode: SetMode
+  defaultSets: number
+  /** reps (mode reps) or seconds (mode time) */
+  targetMin: number
+  targetMax: number
+  /** Number of reps per set for timed repeated efforts (e.g. 6 hangs of 10 s). */
+  repeats?: number
+  /** Rest between repeats inside a set, seconds. */
+  repeatRest?: number
+  /** Per-set variants (e.g. finger configurations). Set i uses variants[i % length]. */
+  variants?: { label: string; repeats?: number; warning?: string }[]
+  /** Exercise to place only at the end of a session (e.g. hanging core uses grip). */
+  finisherOnly?: boolean
+  /** Warm-up exercise. */
+  warmup?: boolean
+  restSec: number // repos complet entre séries
+  /** Minimum rest acceptable before repeating this exercise (quality first). */
+  minRestSec: number
+  rir?: number // répétitions en réserve visées
+  /** Can be done during the rest of another exercise (low fatigue, no grip). */
+  fillerOk: boolean
+  /** Uses added load (kg) that the app tracks and progresses. */
+  loadable?: boolean
+  /** Variants per side (each side counted). */
+  perSide?: boolean
+  /** Estimated seconds for one set of work (for duration estimates). */
+  workSec: number
+  sources?: string[]
+  /** Do not include automatically in generated sessions. */
+  manualOnly?: boolean
+}
+
+export type ActivityType =
+  | 'climbing'
+  | 'training' // séance de préparation physique (exercices)
+  | 'fingersLight' // no-hang léger (peut être loggé hors séance)
+  | 'free' // activité libre
+  | 'rest'
+
+export type ClimbingSessionType = 'technique' | 'volume' | 'force' | 'puissance' | 'mixte'
+
+export interface ClimbingDetails {
+  sessionType: ClimbingSessionType
+  gradeMax?: string // ex. 7A
+  attempts?: number // nb approx d'essais
+  sends?: number // blocs réussis
+  fingerFeel: number // 1 (très bien) .. 5 (douloureux)
+  forearmFatigue: number // 1..5
+  warmupIncluded: boolean
+}
+
+export interface PainReport {
+  structure: StructureId
+  level: number // 0..10
+  note?: string
+}
+
+export interface ActivitySession {
+  id?: number
+  date: string // ISO datetime of start
+  type: ActivityType
+  title?: string
+  durationMin: number
+  rpe: number // 1..10
+  fatigueBefore?: number // 1..5
+  fatigueAfter?: number // 1..5
+  pain: PainReport[]
+  notes?: string
+  climbing?: ClimbingDetails
+  /** For free activities: estimated structure involvement. */
+  freeStructures?: Partial<Record<StructureId, number>>
+  freeIntensity?: IntensityTier
+  /** Focus chosen by the generator, if any. */
+  focus?: Focus
+  planned?: boolean // séance prévue (non réalisée)
+}
+
+export interface ExerciseSet {
+  id?: number
+  sessionId: number
+  exerciseId: string
+  setNumber: number
+  reps?: number
+  durationSec?: number
+  loadKg?: number // lest ajouté (tractions) ou charge estimée doigts
+  assistKg?: number // no-hang : lecture balance sous les pieds
+  rir?: number
+  rpe?: number
+  restSec?: number
+  variant?: string // ex. configuration doigts "4 doigts", trou "20mm"
+  skipped?: boolean
+}
+
+/** Declared state outside sessions (fatigue inhabituelle, douleur, sommeil). */
+export interface WellnessEntry {
+  id?: number
+  date: string
+  fatigue?: number // 1..5 (5 = très fatigué)
+  pain: PainReport[]
+  painResolved?: StructureId[]
+  note?: string
+}
+
+export interface PlannedClimb {
+  id?: number
+  date: string // YYYY-MM-DD
+}
+
+export type Focus =
+  | 'climbing'
+  | 'maxStrength'
+  | 'power'
+  | 'complementary'
+  | 'lightFingers'
+  | 'activeRecovery'
+  | 'rest'
+
+export interface UserProfile {
+  id: 'me'
+  name?: string
+  climbingLevel: string
+  bodyweightKg: number
+  maxPullups: number
+  weightedPullupExperienceKg: number
+  mainGoal: 'maxStrength' | 'power' | 'general'
+  secondaryGoal: 'power' | 'maxStrength' | 'general'
+  weeklyClimbing: number
+  weeklyTraining: number
+  sessionMinMin: number
+  sessionMaxMin: number
+  equipment: Equipment[]
+  disabledExercises: string[]
+  injuryHistory: string
+  /** Allow app to propose light finger work (no-hang) and how often per week at most. */
+  lightFingersPerWeek: number
+  voice: boolean
+  sounds: boolean
+}
+
+export interface RecoveryState {
+  structure: StructureId
+  residual: number // 0..1+ fatigue résiduelle
+  status: RecoveryStatus
+  hoursToAvailable: number
+  lastActivity?: { date: string; label: string }
+  pain?: PainReport & { date: string }
+}
+
+export interface Recommendation {
+  date: string
+  focus: Focus
+  title: string
+  explanation: string[]
+  warnings: string[]
+  plan?: WorkoutPlan
+  /** Optional extra plan (e.g. finger block before climbing). */
+  option?: WorkoutPlan
+  alternatives: { focus: Focus; title: string; reason: string }[]
+}
+
+/** A single step in the hands-free workout player. */
+export type WorkoutStep =
+  | {
+      kind: 'work'
+      exerciseId: string
+      setNumber: number
+      totalSets: number
+      mode: SetMode
+      target: number // reps or seconds
+      repeats?: number
+      repeatRest?: number
+      loadKg?: number
+      variant?: string
+      note?: string
+      filler?: boolean
+    }
+  | {
+      kind: 'rest'
+      sec: number
+      nextLabel: string
+    }
+
+export interface WorkoutBlock {
+  /** Main exercise and optional filler done during its rest. */
+  main: string
+  filler?: string
+  sets: number
+}
+
+export interface WorkoutPlan {
+  focus: Focus
+  title: string
+  blocks: WorkoutBlock[]
+  steps: WorkoutStep[]
+  estimatedMin: number
+  notes: string[]
+}

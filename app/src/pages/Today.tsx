@@ -1,0 +1,206 @@
+import { useEffect, useMemo, useState } from 'react'
+import { Link, useNavigate } from 'react-router-dom'
+import { db } from '../db/db'
+import { EXERCISE_BY_ID } from '../data/exercises'
+import { STRUCTURES, STATUS_LABEL, STRUCTURE_SHORT } from '../domain/structures'
+import type { Focus, RecoveryState } from '../domain/types'
+import { dayKey } from '../engine/context'
+import { FOCUS_LABEL } from '../engine/generator'
+import { recommend } from '../engine/recommend'
+import { useEngineInput } from '../hooks/useEngine'
+import { loadActive, startWorkout } from '../lib/activeWorkout'
+import { fmtDate } from '../lib/format'
+
+const PICKABLE: Focus[] = ['maxStrength', 'power', 'complementary', 'lightFingers', 'activeRecovery']
+
+export default function Today() {
+  const input = useEngineInput()
+  const nav = useNavigate()
+  const [forced, setForced] = useState<Focus | undefined>()
+  const [tick, setTick] = useState(0)
+
+  // Recompute when the app comes back to the foreground (time has passed).
+  useEffect(() => {
+    const f = () => document.visibilityState === 'visible' && setTick((t) => t + 1)
+    document.addEventListener('visibilitychange', f)
+    return () => document.removeEventListener('visibilitychange', f)
+  }, [])
+
+  const rec = useMemo(() => (input ? recommend({ ...input, now: new Date() }, forced) : undefined), [input, forced, tick])
+  const active = loadActive()
+
+  if (!input || !rec) return <p className="muted">Chargement…</p>
+
+  const today = dayKey(new Date())
+  const tomorrow = dayKey(new Date(Date.now() + 86400000))
+  const plannedToday = input.planned.some((p) => p.date === today)
+  const plannedTomorrow = input.planned.some((p) => p.date === tomorrow)
+  const togglePlan = async (date: string, on: boolean) => {
+    if (on) await db.planned.put({ date })
+    else await db.planned.where('date').equals(date).delete()
+  }
+
+  const pains = rec.recovery.filter((r) => r.pain)
+
+  const begin = () => {
+    if (!rec.plan) return
+    startWorkout(rec.plan)
+    nav('/workout')
+  }
+
+  const workCount = rec.plan?.steps.filter((s) => s.kind === 'work' && !s.filler).length ?? 0
+
+  return (
+    <div className="stack">
+      <div>
+        <div className="muted small" style={{ textTransform: 'capitalize' }}>{fmtDate(new Date())}</div>
+        <h1>Aujourd’hui</h1>
+      </div>
+
+      {active && (
+        <div className="card accent row spread">
+          <span>Séance en cours : <b>{active.plan.title}</b></span>
+          <Link className="btn btn-primary" to="/workout">Reprendre</Link>
+        </div>
+      )}
+
+      {pains.map((p) => (
+        <PainCheck key={p.structure} state={p} />
+      ))}
+
+      <RecoveryGrid states={rec.recovery} />
+
+      <div className="card accent">
+        <div className="row spread">
+          <span className="badge">{forced ? 'Ton choix' : 'Recommandé'}</span>
+          {rec.plan && <span className="muted small">~{rec.plan.estimatedMin} min</span>}
+        </div>
+        <h2 style={{ fontSize: '1.4rem', margin: '8px 0 4px' }}>{rec.title}</h2>
+        {rec.warnings.map((w, i) => (
+          <div key={i} className="warn" style={{ marginTop: 8 }}>{w}</div>
+        ))}
+        <ul className="reasons">
+          {rec.explanation.map((e, i) => (
+            <li key={i}>{e}</li>
+          ))}
+        </ul>
+
+        {rec.plan && (
+          <>
+            <h3>Au programme</h3>
+            <ul className="plain small">
+              {rec.plan.blocks
+                .filter((b) => !EXERCISE_BY_ID[b.main]?.warmup)
+                .map((b, i) => (
+                  <li key={i}>
+                    <b>{EXERCISE_BY_ID[b.main]?.name}</b> · {b.sets} série{b.sets > 1 ? 's' : ''}
+                    {b.filler && (
+                      <div className="muted">
+                        Pendant le repos : {b.filler.split(',').map((f) => EXERCISE_BY_ID[f]?.name).join(', ')}
+                      </div>
+                    )}
+                  </li>
+                ))}
+            </ul>
+            <button className="btn btn-primary btn-big" style={{ marginTop: 12 }} onClick={begin}>
+              Commencer ({workCount} séries, ~{rec.plan.estimatedMin} min)
+            </button>
+          </>
+        )}
+        {rec.focus === 'climbing' && (
+          <Link className="btn btn-primary btn-big" style={{ marginTop: 12 }} to="/log/climb">
+            Enregistrer ma séance de bloc
+          </Link>
+        )}
+        {rec.option && (
+          <div className="info" style={{ marginTop: 12 }}>
+            <b>Option : {rec.option.title} (~{rec.option.estimatedMin} min)</b>
+            <p className="small">
+              Tes doigts sont frais. Tu peux faire 3 suspensions intenses sur le Penta au début de ta séance : jours durs vraiment durs, jours faciles vraiment faciles.
+              {' '}{rec.option.notes.join(' ')}
+            </p>
+            <button style={{ width: '100%' }} onClick={() => { startWorkout(rec.option!); nav('/workout') }}>
+              Lancer l’option doigts
+            </button>
+          </div>
+        )}
+        {rec.focus === 'rest' &&<p className="muted">Rien à faire : profite. Ton corps progresse pendant le repos.</p>}
+      </div>
+
+      <div className="card">
+        <h3 style={{ marginTop: 0 }}>Grimpe prévue</h3>
+        <div className="chips">
+          <button className={`chip ${plannedToday ? 'on' : ''}`} onClick={() => togglePlan(today, !plannedToday)}>
+            Je grimpe aujourd’hui
+          </button>
+          <button className={`chip ${plannedTomorrow ? 'on' : ''}`} onClick={() => togglePlan(tomorrow, !plannedTomorrow)}>
+            Je grimpe demain
+          </button>
+        </div>
+        <p className="muted small">Une séance prévue n’est pas comptée comme réalisée : enregistre-la après.</p>
+      </div>
+
+      <div className="card">
+        <h3 style={{ marginTop: 0 }}>Choisir une autre séance</h3>
+        <div className="chips">
+          {forced && (
+            <button className="chip" onClick={() => setForced(undefined)}>↺ Recommandation</button>
+          )}
+          {PICKABLE.map((f) => (
+            <button key={f} className={`chip ${forced === f ? 'on' : ''}`} onClick={() => setForced(f)}>
+              {FOCUS_LABEL[f]}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="row wrap">
+        <Link className="btn grow" to="/log/climb">🧗 Séance de bloc</Link>
+        <Link className="btn grow" to="/log/free">➕ Activité libre</Link>
+      </div>
+      <div className="row wrap">
+        <Link className="btn grow" to="/wellness?pain=1">Signaler une douleur</Link>
+        <Link className="btn grow" to="/wellness">Mon état de fatigue</Link>
+      </div>
+      <p className="muted small">
+        Les recommandations sont des estimations basées sur des règles d’entraînement, pas un avis médical.
+      </p>
+    </div>
+  )
+}
+
+function RecoveryGrid({ states }: { states: RecoveryState[] }) {
+  const map = Object.fromEntries(states.map((s) => [s.structure, s]))
+  return (
+    <div className="card">
+      <h3 style={{ marginTop: 0 }}>État de récupération</h3>
+      <div className="status-grid">
+        {STRUCTURES.map(({ id }) => {
+          const s = map[id]
+          return (
+            <div key={id} className={`status-cell st-${s.status}`} title={STATUS_LABEL[s.status]}>
+              <b>{STRUCTURE_SHORT[id]}</b>
+              {s.status === 'available' ? '✓' : s.status === 'pain' ? 'Douleur' : `${s.hoursToAvailable} h`}
+            </div>
+          )
+        })}
+      </div>
+    </div>
+  )
+}
+
+function PainCheck({ state }: { state: RecoveryState }) {
+  const p = state.pain!
+  const days = Math.floor((Date.now() - new Date(p.date).getTime()) / 86400000)
+  const resolve = () => db.wellness.add({ date: new Date().toISOString(), pain: [], painResolved: [state.structure] })
+  const still = () => db.wellness.add({ date: new Date().toISOString(), pain: [{ structure: state.structure, level: p.level }] })
+  return (
+    <div className="warn">
+      <b>{STRUCTURE_SHORT[state.structure]}</b> : douleur {p.level}/10 signalée {days === 0 ? 'aujourd’hui' : `il y a ${days} j`}. Toujours là ?
+      <div className="row" style={{ marginTop: 8 }}>
+        <button className="grow" onClick={resolve}>Plus de douleur</button>
+        <button className="grow" onClick={still}>Toujours là</button>
+      </div>
+    </div>
+  )
+}

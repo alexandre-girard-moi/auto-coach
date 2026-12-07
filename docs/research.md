@@ -1,0 +1,40 @@
+# Training research notes (basis for the rules in `app/src/data`)
+
+Items marked **[consensus]** are coaching consensus, not backed by a specific trial.
+
+## Rest intervals
+- Max strength (3–5 reps): 3–5 min between sets of the same exercise gives better strength gains than 1–2 min (de Salles 2009, https://pubmed.ncbi.nlm.nih.gov/19691365/). ACSM: 2–3 min (https://pubmed.ncbi.nlm.nih.gov/19204579/). **App rule:** at least 2 min, target 3 min between sets of the same pulling or finger exercise.
+- Max hangs / no-hangs: López MED protocol uses 3–5 min; Lattice Rung protocol uses 2 min (https://en-eva-lopez.blogspot.com/2018/05). **Minimum:** 2 min.
+- Light work (fingers, core, antagonists): 30–90 s, or a circuit with no rest (Hörst).
+
+## Filling the rest: paired sets
+- Robbins 2010 (paired agonist/antagonist sets): same output, about twice the efficiency (https://pubmed.ncbi.nlm.nih.gov/20555283/). Review: supports paired sets for strength; less clear for power (https://pubmed.ncbi.nlm.nih.gov/20733520/).
+- Weakley 2017/2020: supersets add fatigue. Pairing similar movements costs force; agonist/antagonist pairs are fine (https://pubmed.ncbi.nlm.nih.gov/28796130/).
+- **App rule:** keep 3 min between main sets. Fill them with 1–2 non-competing fillers of about 45–60 s each, then about 60 s of real rest.
+  - Good fillers: push-ups, pike push-ups (sub-max), band external rotation, floor Y-T-W, dead bug, hollow body, mobility, finger extensors.
+  - Bad fillers: anything loading grip or flexors (hanging leg raises, dead hangs, grip ring, front lever on the bar), biceps work before pull-ups, hard core before power work.
+
+## No-hangs (Penta)
+- Load = bodyweight − scale reading (scale under the feet).
+- Max no-hang: 3–5 sets × 7–12 s at about 80–90% of the 5 s max, about 3 s in reserve, 2–3 min rest, 2×/week.
+- Light "tendon" no-hang (Baar, Abrahangs):
+  - Under 10 min, at least 6 h between bouts. Based on lab data; weak evidence (https://pmc.ncbi.nlm.nih.gov/articles/PMC5371618).
+  - 30–50% of max, effort ≤ 4/10, no pump.
+  - Gilmore, Abrahamsson, Baar 2024 (observational): low-intensity daily work was as effective as max hangs, and the two add up (https://pmc.ncbi.nlm.nih.gov/articles/PMC11576708/).
+- Skip on hard climbing days, or do it at least 6 h away from the session. Skip if fingers are sore.
+- 2-finger work: only after 8 weeks or more of 4- and 3-finger work, at ≤ 50–60% of the 4-finger load, open hand, slow loading. No monos.
+
+## Recovery
+- Max finger stimuli: 48 h apart. No max finger work within 24 h after hard bouldering.
+- Heavy pulling: about 48 h. Shoulders, push muscles and core: 24–48 h. Forearm flexors: 24–48 h.
+- Lattice/Climbing.com: max fingers and pulling are best done on climbing days, before climbing (hard days hard, easy days easy). Opinions differ.
+
+## Progression
+- Weighted pull-up, double progression: 3–5 reps. When every set reaches 5 reps at RIR ≥ 1, add 1.25–2.5 kg and drop back to 3 reps. Stalled 3 sessions: cut load 5–10%.
+- No-hang: +2–5% when the criteria are met, at most +5% per week.
+- Deload every 4–6 weeks, or on lasting finger pain: volume −40–50% for 1 week.
+
+## Load model
+- Session-RPE (Foster): load = RPE × minutes (https://www.ncbi.nlm.nih.gov/pmc/articles/PMC5673663/).
+- ACWR (7 d / 28 d) is disputed. Use it only as a soft warning when it goes above 1.3–1.5.
+- Finger pain overrides every metric.

@@ -1,0 +1,280 @@
+import { STRUCTURE_SHORT } from '../domain/structures'
+import type { Focus, Recommendation, RecoveryState, StructureId } from '../domain/types'
+import { dayKey, DAY, hoursBetween, type EngineInput } from './context'
+import { FOCUS_LABEL, generatePlan, generatePreClimb, lastHardClimbHours } from './generator'
+import { sessionLoad } from './load'
+import { computeRecovery, recoveryMap } from './recovery'
+
+interface Candidate {
+  focus: Focus
+  score: number
+  reasons: string[]
+  blocked?: string
+}
+
+const TRAINING_FOCUS: Focus[] = ['maxStrength', 'power', 'complementary']
+
+function daysSince(input: EngineInput, pred: (f: Focus | undefined, type: string) => boolean): number {
+  const last = input.sessions
+    .filter((s) => !s.planned && new Date(s.date) <= input.now && pred(s.focus, s.type))
+    .sort((a, b) => b.date.localeCompare(a.date))[0]
+  return last ? hoursBetween(last.date, input.now) / 24 : Infinity
+}
+
+const fmtDays = (d: number) =>
+  d === Infinity ? 'jamais' : d < 1 ? 'aujourd’hui' : d < 2 ? 'hier' : `il y a ${Math.floor(d)} jours`
+
+const fmtHours = (h: number) => (h <= 24 ? `${h} h` : `${Math.round(h / 24 * 10) / 10} j`)
+
+/** Short human summary of the recovery state. */
+export function recoverySummary(rec: RecoveryState[]): string {
+  const busy = rec.filter((r) => r.status !== 'available' && r.structure !== 'systemic')
+  if (!busy.length) return 'Tout est récupéré.'
+  return busy
+    .map((r) =>
+      r.status === 'pain'
+        ? `${STRUCTURE_SHORT[r.structure]} : douleur signalée`
+        : `${STRUCTURE_SHORT[r.structure]} : dispo dans ~${fmtHours(r.hoursToAvailable)}`,
+    )
+    .join(' · ')
+}
+
+export function recommend(input: EngineInput, forcedFocus?: Focus): Recommendation & { recovery: RecoveryState[] } {
+  const recovery = computeRecovery(input)
+  const rec = recoveryMap(recovery)
+  const today = dayKey(input.now)
+  const tomorrow = dayKey(new Date(input.now.getTime() + DAY))
+  const warnings: string[] = []
+
+  const realisedToday = input.sessions.filter((s) => !s.planned && dayKey(s.date) === today)
+  const climbedToday = realisedToday.some((s) => s.type === 'climbing')
+  const trainedToday = realisedToday.some((s) => s.type === 'training' && s.focus !== 'activeRecovery')
+  const climbPlannedToday = input.planned.some((p) => p.date === today) && !climbedToday
+  const climbPlannedTomorrow = input.planned.some((p) => p.date === tomorrow)
+
+  const week = input.sessions.filter(
+    (s) => !s.planned && hoursBetween(s.date, input.now) <= 7 * 24 && hoursBetween(s.date, input.now) >= 0,
+  )
+  const trainingWeek = week.filter((s) => s.type === 'training' && TRAINING_FOCUS.includes(s.focus as Focus)).length
+  const climbWeek = week.filter((s) => s.type === 'climbing').length
+  const lightWeek = week.filter((s) => s.focus === 'lightFingers' || s.type === 'fingersLight').length
+  const hoursSinceLight = daysSince(input, (f, t) => f === 'lightFingers' || t === 'fingersLight') * 24
+
+  // ---- Safety warnings ----
+  for (const r of recovery) {
+    if (r.pain) {
+      warnings.push(
+        `Douleur signalée (${STRUCTURE_SHORT[r.structure].toLowerCase()}, ${r.pain.level}/10) : la zone n’est pas chargée. Si elle persiste, consulte un professionnel de santé.`,
+      )
+    }
+  }
+  // Soft load warning (ACWR is disputed: warning only, never a hard gate).
+  const load7 = week.reduce((t, s) => t + sessionLoad(s), 0)
+  const load28 = input.sessions
+    .filter((s) => !s.planned && hoursBetween(s.date, input.now) <= 28 * 24 && hoursBetween(s.date, input.now) >= 0)
+    .reduce((t, s) => t + sessionLoad(s), 0)
+  const firstDate = input.sessions.filter((s) => !s.planned).map((s) => s.date).sort()[0]
+  const enoughHistory = firstDate && hoursBetween(firstDate, input.now) >= 21 * 24
+  if (enoughHistory && load28 > 0 && load7 > (load28 / 4) * input.rules.acwrWarning) {
+    warnings.push('Ta charge de la semaine est nettement au-dessus de ta moyenne des 4 dernières semaines. Évite d’en rajouter.')
+  }
+
+  const sys = rec.systemic
+  const exhausted = sys.status === 'fatigued' || sys.status === 'unavailable'
+
+  // ---- Candidates ----
+  const c: Candidate[] = []
+  const push = (focus: Focus, score: number, reasons: string[], blocked?: string) => c.push({ focus, score, reasons, blocked })
+
+  // Climbing day
+  if (climbPlannedToday) {
+    const r: string[] = ['Tu as prévu de grimper aujourd’hui : c’est l’activité prioritaire.']
+    if (rec.fingers.status !== 'available') {
+      r.push(`Attention, tes doigts ne sont pas totalement récupérés (${recoverySummary([rec.fingers])}) : privilégie une séance plus technique ou volume modéré.`)
+    }
+    if (rec.pulling.status !== 'available') r.push('Le tirage est encore un peu fatigué : limite les mouvements très physiques.')
+    push('climbing', 1000, r)
+  }
+
+  const pullUsable = ['pulling', 'elbowFlexors'].every((k) => rec[k as StructureId].status === 'available')
+  const daysMax = daysSince(input, (f) => f === 'maxStrength')
+  const daysPower = daysSince(input, (f) => f === 'power')
+  const daysComp = daysSince(input, (f) => f === 'complementary')
+  const deficit = input.profile.weeklyTraining - trainingWeek
+
+  // Max strength
+  {
+    const r: string[] = []
+    let s = input.profile.mainGoal === 'maxStrength' ? 60 : 40
+    s += Math.max(0, deficit) * 12
+    s += Math.min(daysMax === Infinity ? 7 : daysMax, 7) * 4
+    let blocked: string | undefined
+    if (!pullUsable && !(rec.fingers.status === 'available' && lastHardClimbHours(input) >= input.rules.minHoursFingersAfterHardClimb)) {
+      blocked = 'tirage et doigts pas encore récupérés'
+    }
+    if (exhausted) blocked = 'fatigue générale élevée'
+    if (climbedToday || trainedToday) blocked = 'tu as déjà fait une séance exigeante aujourd’hui'
+    if (climbPlannedTomorrow) blocked = 'tu grimpes demain : une séance lourde aujourd’hui t’arriverait fatigué au mur'
+    r.unshift(`Ta priorité est la force maximale ; dernière séance de force ${fmtDays(daysMax)}.`)
+    if (pullUsable && !blocked) r.push('Ton tirage est récupéré.')
+    push('maxStrength', s, r, blocked)
+  }
+
+  // Power
+  {
+    const r: string[] = [`Dernière séance de puissance ${fmtDays(daysPower)}.`]
+    let s = input.profile.mainGoal === 'power' ? 60 : input.profile.secondaryGoal === 'power' ? 40 : 20
+    s += Math.max(0, deficit) * 12
+    s += Math.min(daysPower === Infinity ? 10 : daysPower, 10) * 3
+    // Strength first: about 1 power session for every 2 strength sessions.
+    const lastPowerDate = input.sessions.filter((x) => !x.planned && x.focus === 'power').map((x) => x.date).sort().pop() ?? ''
+    const maxSincePower = input.sessions.filter((x) => !x.planned && x.focus === 'maxStrength' && x.date > lastPowerDate).length
+    if (maxSincePower >= 2) {
+      s += 45
+      r.push(`${maxSincePower} séances de force depuis la dernière séance de puissance : on alterne pour transformer la force en explosivité.`)
+    } else if (daysMax > 7) s -= 25
+    if (daysPower < daysMax) s -= 30
+    let blocked: string | undefined
+    if (!pullUsable || rec.shoulders.status !== 'available') blocked = 'tirage ou épaules pas assez frais pour de l’explosif'
+    if (sys.status !== 'available') blocked = 'il faut être bien reposé pour la puissance'
+    if (climbedToday || trainedToday) blocked = 'déjà une séance exigeante aujourd’hui'
+    if (climbPlannedTomorrow) blocked = 'tu grimpes demain'
+    push('power', s, r, blocked)
+  }
+
+  // Complementary
+  {
+    const r: string[] = []
+    let s = 30 + Math.min(daysComp === Infinity ? 7 : daysComp, 7) * 3
+    s += Math.max(0, deficit) * 8
+    const fingersBusy = rec.fingers.status !== 'available' || rec.pulling.status !== 'available'
+    if (fingersBusy) {
+      s += 15
+      r.push('Doigts ou tirage en récupération, mais gainage, épaules et poussée sont disponibles.')
+    } else r.push('Renforcement des antagonistes et du gainage pour l’équilibre musculaire.')
+    const free = (['core', 'push', 'shoulders'] as StructureId[]).filter((k) => ['available', 'partial'].includes(rec[k].status))
+    let blocked: string | undefined
+    if (free.length < 2) blocked = 'gainage/épaules/poussée encore fatigués'
+    if (exhausted) blocked = 'fatigue générale élevée'
+    if (trainedToday) blocked = 'déjà une séance de préparation aujourd’hui'
+    if (climbedToday) s -= 15
+    // Weekly goal reached: complementary work stays possible but rest gets priority.
+    if (deficit <= 0) s -= 20
+    push('complementary', s, r, blocked)
+  }
+
+  // Light fingers
+  {
+    const r: string[] = ['Entretien des tendons, effort léger.']
+    let s = 20 + Math.min(hoursSinceLight === Infinity ? 72 : hoursSinceLight, 72) / 6
+    let blocked: string | undefined
+    if (!['available', 'partial'].includes(rec.fingers.status)) blocked = 'doigts encore fatigués'
+    if (rec.fingers.status === 'pain') blocked = 'douleur aux doigts'
+    if (hoursSinceLight < input.rules.minHoursBetweenLightFingers) blocked = `moins de ${input.rules.minHoursBetweenLightFingers} h depuis le dernier no-hang`
+    if (lightWeek >= input.profile.lightFingersPerWeek) blocked = `déjà ${lightWeek} séances de no-hang cette semaine (limite ${input.profile.lightFingersPerWeek})`
+    if (climbedToday || climbPlannedToday) blocked = 'jour de grimpe : les doigts ont déjà leur dose'
+    push('lightFingers', s, r, blocked)
+  }
+
+  // Active recovery and rest
+  {
+    const r: string[] = []
+    let s = 15
+    if (exhausted) {
+      s += 50
+      r.push('Ta fatigue générale est élevée : on récupère.')
+    }
+    if (trainedToday || climbedToday) {
+      s += 40
+      r.push('Ta séance du jour est faite. Un peu de mobilité suffit.')
+    }
+    push('activeRecovery', s, r.length ? r : ['Mobilité douce pour aider la récupération.'])
+  }
+  {
+    const r: string[] = []
+    let s = 10
+    if (deficit <= 0 && climbWeek >= input.profile.weeklyClimbing) {
+      s += 45
+      r.push(`Objectif de la semaine atteint (${trainingWeek} séance(s) de prépa, ${climbWeek} de grimpe) : le repos fait partie de la progression.`)
+    }
+    if (sys.status === 'unavailable') {
+      s += 60
+      r.push('Fatigue générale très élevée : repos complet.')
+    }
+    if (trainedToday && climbedToday) s += 50
+    push('rest', s, r.length ? r : ['Le repos est une recommandation à part entière.'])
+  }
+
+  // Selection: best non-blocked candidate (or the forced one).
+  const ranked = c.filter((x) => !x.blocked).sort((a, b) => b.score - a.score)
+  let best = forcedFocus ? c.find((x) => x.focus === forcedFocus) : ranked[0]
+  if (!best) best = { focus: forcedFocus ?? 'rest', score: 0, reasons: [] }
+  if (forcedFocus && best.blocked) warnings.unshift(`Ce n’est pas le choix recommandé aujourd’hui : ${best.blocked}.`)
+
+  // A "rest by default" day (weekly goal reached, no real fatigue) is a good slot for
+  // short light finger work, which can be added on top of the rest of the training.
+  const light = c.find((x) => x.focus === 'lightFingers')
+  if (!forcedFocus && best.focus === 'rest' && !exhausted && !trainedToday && !climbedToday && light && !light.blocked) {
+    best = {
+      ...light,
+      reasons: [
+        'Objectif de la semaine atteint, pas de fatigue particulière : 10 min de no-hang léger pour entretenir les tendons sans gêner la récupération.',
+        'Le travail léger et fréquent des doigts s’ajoute au travail intense (Gilmore et al., 2024). Tu peux aussi simplement te reposer.',
+      ],
+    }
+  }
+
+  // Build plan and fall back if impossible.
+  let planRes = generatePlan(best.focus, input, recovery)
+  const explanation = [...best.reasons]
+  if (!planRes.plan && !['rest', 'climbing'].includes(best.focus)) {
+    explanation.push(planRes.reason ?? 'Séance impossible aujourd’hui.')
+    if (!forcedFocus) {
+      const next = ranked.find((x) => x.focus !== best!.focus && (x.focus === 'rest' || x.focus === 'climbing' || generatePlan(x.focus, input, recovery).plan))
+      if (next) {
+        best = next
+        explanation.push(...next.reasons)
+        planRes = generatePlan(next.focus, input, recovery)
+      }
+    }
+  }
+
+  // Context lines on recovery.
+  const busy = recovery.filter((r) => r.status !== 'available' && r.status !== 'pain' && r.structure !== 'systemic')
+  if (busy.length && best.focus !== 'climbing') {
+    explanation.push(
+      `En récupération : ${busy.map((r) => `${STRUCTURE_SHORT[r.structure].toLowerCase()} (~${fmtHours(r.hoursToAvailable)})`).join(', ')}.`,
+    )
+  }
+  if (planRes.plan) explanation.push(...planRes.plan.notes)
+
+  const alternatives = ranked
+    .filter((x) => x.focus !== best!.focus)
+    .slice(0, 3)
+    .map((x) => ({ focus: x.focus, title: FOCUS_LABEL[x.focus], reason: x.reasons[0] ?? '' }))
+
+  return {
+    date: input.now.toISOString(),
+    focus: best.focus,
+    title: FOCUS_LABEL[best.focus],
+    explanation,
+    warnings,
+    plan: planRes.plan,
+    option:
+      best.focus === 'climbing' && input.profile.mainGoal === 'maxStrength' && input.profile.equipment.includes('penta')
+        ? generatePreClimb(input, recovery)
+        : undefined,
+    alternatives,
+    recovery,
+  }
+}
+
+/** Blocked reasons per focus, used by the "choose another session" picker. */
+export function focusAvailability(input: EngineInput): Record<Focus, string | undefined> {
+  const out = {} as Record<Focus, string | undefined>
+  for (const f of ['maxStrength', 'power', 'complementary', 'lightFingers', 'activeRecovery'] as Focus[]) {
+    const r = recommend(input, f)
+    out[f] = r.warnings.find((w) => w.startsWith('Ce n’est pas'))
+  }
+  return out
+}

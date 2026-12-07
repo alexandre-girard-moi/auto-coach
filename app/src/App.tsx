@@ -1,6 +1,6 @@
 import { useLiveQuery } from 'dexie-react-hooks'
 import { useState } from 'react'
-import { Navigate, NavLink, Route, Routes, useLocation } from 'react-router-dom'
+import { Navigate, NavLink, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import { db } from './db/db'
 import Welcome from './pages/Welcome'
 import Today from './pages/Today'
@@ -31,12 +31,21 @@ const TABS = [
 export default function App() {
   const loc = useLocation()
   const inWorkout = loc.pathname === '/workout' || loc.pathname === '/welcome'
+  const nav = useNavigate()
   const [onboarded, setOnboarded] = useState(false)
+  // Sub-pages get a back button: an installed PWA has no browser back button (iOS).
+  const isSubPage = !inWorkout && !TABS.some((t) => t.to === loc.pathname)
+  const goBack = () => ((window.history.state?.idx ?? 0) > 0 ? nav(-1) : nav('/'))
   const hasProfile = useLiveQuery(() => db.profile.count().then((n) => n > 0))
   if (hasProfile === undefined) return null
   if (!hasProfile && !onboarded && loc.pathname !== '/welcome') return <Navigate to="/welcome" replace />
   return (
     <>
+      {isSubPage && (
+        <button className="btn-ghost back" onClick={goBack}>
+          ‹ Retour
+        </button>
+      )}
       <Routes>
         <Route path="/" element={<Today />} />
         <Route path="/welcome" element={<Welcome onDone={() => setOnboarded(true)} />} />

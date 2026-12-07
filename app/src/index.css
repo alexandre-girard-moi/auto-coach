@@ -194,3 +194,5 @@ td input { min-height: 36px; padding: 6px; }
 .howto ol { padding-left: 20px; margin: 6px 0; }
 .howto li { margin: 4px 0; }
 .howto p { margin: 6px 0; }
+
+.back { padding-left: 0; margin-bottom: 4px; color: var(--accent); font-weight: 600; border: none; }

@@ -52,6 +52,7 @@ export const EXERCISES: Exercise[] = [
     fillerOk: false,
     workSec: 30,
     warmup: true,
+    pentaHangOk: true,
   },
 
   // ---------- Force maximale ----------
@@ -84,6 +85,7 @@ export const EXERCISES: Exercise[] = [
     loadable: true,
     workSec: 25,
     sources: ['https://pubmed.ncbi.nlm.nih.gov/19691365/'],
+    pentaHangOk: true,
   },
   {
     id: 'max-nohang',
@@ -142,6 +144,7 @@ export const EXERCISES: Exercise[] = [
     fillerOk: false,
     workSec: 30,
     manualOnly: true,
+    pentaHangOk: true,
   },
   {
     id: 'archer-pullup',
@@ -191,6 +194,7 @@ export const EXERCISES: Exercise[] = [
     rir: 3,
     fillerOk: false,
     workSec: 15,
+    pentaHangOk: true,
   },
 
   // ---------- Doigts léger ----------
@@ -278,6 +282,8 @@ export const EXERCISES: Exercise[] = [
     minRestSec: 30,
     fillerOk: true,
     workSec: 30,
+    levels: ['Genoux pliés, bras le long du corps', 'Genoux pliés, bras tendus derrière la tête', 'Jambes tendues, bras le long du corps', 'Complet : bras et jambes tendus', 'Hollow rocks (bascules)'],
+    startLevel: 3,
   },
   {
     id: 'dead-bug',
@@ -300,6 +306,8 @@ export const EXERCISES: Exercise[] = [
     perSide: true,
     fillerOk: true,
     workSec: 45,
+    levels: ['Pied au sol en alternance', 'Classique', 'Très lent (3 s par mouvement)', 'Petit poids dans les mains'],
+    startLevel: 1,
   },
   {
     id: 'side-plank',
@@ -322,6 +330,8 @@ export const EXERCISES: Exercise[] = [
     perSide: true,
     fillerOk: true,
     workSec: 70,
+    levels: ['Sur les genoux', 'Classique', 'Jambe du dessus levée'],
+    startLevel: 1,
   },
   {
     id: 'l-sit',
@@ -343,6 +353,8 @@ export const EXERCISES: Exercise[] = [
     minRestSec: 45,
     fillerOk: false,
     workSec: 15,
+    levels: ['Genoux repliés (tuck)', 'Une jambe tendue', 'Jambes tendues'],
+    startLevel: 0,
   },
   {
     id: 'hanging-knee-raise',
@@ -365,6 +377,9 @@ export const EXERCISES: Exercise[] = [
     fillerOk: false,
     finisherOnly: true,
     workSec: 30,
+    levels: ['Genoux vers la poitrine', 'Genoux jusqu’aux coudes', 'Jambes tendues (toes-to-bar)'],
+    startLevel: 0,
+    pentaHangOk: true,
   },
 
   // ---------- Antagonistes / épaules ----------
@@ -389,6 +404,8 @@ export const EXERCISES: Exercise[] = [
     rir: 2,
     fillerOk: true,
     workSec: 30,
+    levels: ['Mains surélevées (table, banc)', 'Classique', 'Pieds surélevés', 'Lesté (sac à dos)'],
+    startLevel: 1,
   },
   {
     id: 'pike-pushup',
@@ -411,6 +428,8 @@ export const EXERCISES: Exercise[] = [
     rir: 2,
     fillerOk: true,
     workSec: 30,
+    levels: ['Mains loin des pieds', 'Classique', 'Pieds sur une chaise'],
+    startLevel: 1,
   },
   {
     id: 'band-external-rotation',
@@ -454,6 +473,8 @@ export const EXERCISES: Exercise[] = [
     minRestSec: 15,
     fillerOk: true,
     workSec: 45,
+    levels: ['Sans charge', 'Petites bouteilles (0,5 L)'],
+    startLevel: 0,
   },
   {
     id: 'band-face-pull',
@@ -497,6 +518,8 @@ export const EXERCISES: Exercise[] = [
     fillerOk: true,
     workSec: 30,
     sources: ['https://gripped.com/?p=46972'],
+    levels: ['Élastique fin', 'Élastique épais', 'Deux élastiques'],
+    startLevel: 0,
   },
   {
     id: 'wrist-extension',

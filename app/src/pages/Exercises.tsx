@@ -19,7 +19,7 @@ const FILTERS: { id: ExerciseTag; label: string }[] = [
   { id: 'recuperation', label: 'Récupération' },
 ]
 
-const EQUIP_LABEL: Record<string, string> = { pullupBar: 'barre de traction', penta: 'Penta', weights: 'lest', band: 'élastique', gripRing: 'anneau', scale: 'balance', floor: 'sol / rien' }
+const EQUIP_LABEL: Record<string, string> = { pullupBar: 'barre de traction', penta: 'Penta', pentaHang: 'Penta suspendu', weights: 'lest', band: 'élastique', gripRing: 'anneau', scale: 'balance', floor: 'sol / rien' }
 
 const INTENSITY = { max: 'Maximale', power: 'Puissance', moderate: 'Modérée', light: 'Légère' }
 
@@ -80,7 +80,7 @@ export function ExerciseDetail() {
         <div><b>Intensité :</b> {INTENSITY[e.intensity]} · <b>Difficulté :</b> {e.difficulty}/5</div>
         <div><b>Séries :</b> {e.defaultSets} · <b>{e.mode === 'time' ? 'Durée' : 'Reps'} :</b> {e.targetMin}–{e.targetMax}{e.mode === 'time' ? ' s' : ''}{e.repeats ? ` × ${e.repeats}` : ''}</div>
         <div><b>Repos :</b> {e.restSec} s (minimum {e.minRestSec} s){e.rir != null ? ` · garder ${e.rir} rep(s) en réserve` : ''}</div>
-        <div><b>Matériel :</b> {e.equipment.map((q) => EQUIP_LABEL[q]).join(', ')}</div>
+        <div><b>Matériel :</b> {e.equipment.map((q) => EQUIP_LABEL[q]).join(', ')}{e.pentaHangOk ? ' (ou poignées du Penta suspendu)' : ''}</div>
         <div><b>Sollicite :</b> {(Object.entries(e.structures) as [StructureId, number][]).sort((a, b) => b[1] - a[1]).map(([k, w]) => `${STRUCTURE_LABEL[k]} ${Math.round(w * 100)} %`).join(', ') || '—'}</div>
         {e.prerequisites && <div><b>Prérequis :</b> {e.prerequisites}</div>}
       </div>

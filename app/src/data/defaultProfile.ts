@@ -13,7 +13,7 @@ export const DEFAULT_PROFILE: UserProfile = {
   weeklyTraining: 2,
   sessionMinMin: 10,
   sessionMaxMin: 30,
-  equipment: ['pullupBar', 'penta', 'weights', 'band', 'gripRing', 'floor'],
+  equipment: ['pullupBar', 'penta', 'pentaHang', 'weights', 'band', 'gripRing', 'floor'],
   disabledExercises: [],
   injuryHistory: '',
   lightFingersPerWeek: 4,

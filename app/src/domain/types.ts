@@ -36,6 +36,7 @@ export type ExerciseTag =
 export type Equipment =
   | 'pullupBar'
   | 'penta'
+  | 'pentaHang' // Penta suspendu à une corde : poignées utilisables pour les tractions
   | 'weights' // sac à dos + poids
   | 'band' // élastique
   | 'gripRing'
@@ -44,6 +45,8 @@ export type Equipment =
 
 /** How a set is performed: counted reps, or a timed effort. */
 export type SetMode = 'reps' | 'time'
+
+export type Feel = 'easy' | 'ok' | 'hard'
 
 export interface Exercise {
   id: string
@@ -74,6 +77,12 @@ export interface Exercise {
   finisherOnly?: boolean
   /** Warm-up exercise. */
   warmup?: boolean
+  /** Can replace the pull-up bar by the hanging Penta handles (rope, less stable). */
+  pentaHangOk?: boolean
+  /** Difficulty levels (easiest first) used by feel-based progression. */
+  levels?: string[]
+  /** Level index for a first session. */
+  startLevel?: number
   restSec: number // repos complet entre séries
   /** Minimum rest acceptable before repeating this exercise (quality first). */
   minRestSec: number
@@ -150,6 +159,10 @@ export interface ExerciseSet {
   restSec?: number
   variant?: string // ex. configuration doigts "4 doigts", trou "20mm"
   skipped?: boolean
+  /** Exercise difficulty level index (see Exercise.levels). */
+  level?: number
+  /** Declared feel at the end of the session. */
+  feel?: Feel
 }
 
 /** Declared state outside sessions (fatigue inhabituelle, douleur, sommeil). */
@@ -234,6 +247,8 @@ export type WorkoutStep =
       variant?: string
       note?: string
       filler?: boolean
+      level?: number
+      levelLabel?: string
     }
   | {
       kind: 'rest'

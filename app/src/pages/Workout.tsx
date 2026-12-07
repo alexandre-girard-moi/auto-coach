@@ -4,7 +4,7 @@ import { db, getProfile, saveSessionWithSets } from '../db/db'
 import { HowToCard } from '../components/HowToCard'
 import { EXERCISE_BY_ID } from '../data/exercises'
 import { STRUCTURES } from '../domain/structures'
-import type { PainReport, StructureId, UserProfile, WorkoutStep } from '../domain/types'
+import type { Feel, PainReport, StructureId, UserProfile, WorkoutStep } from '../domain/types'
 import { loadActive, saveActive, type ActiveWorkout } from '../lib/activeWorkout'
 import { beep, keepAwake, speak, unlockAudio, vibrate } from '../lib/audio'
 import { describeStep, fmtClock, fmtKg } from '../lib/format'
@@ -203,6 +203,7 @@ function Player({
         loadKg: step.exerciseId === 'weighted-pullup' ? step.loadKg : fingerLoad ?? undefined,
         assistKg,
         variant: step.variant,
+        level: step.level,
         ...extra,
       }
     },
@@ -374,6 +375,7 @@ function Player({
             {step.setNumber > 0 && `Série ${step.setNumber}/${step.totalSets}`}
             {ex?.perSide && ' · par côté'}
           </div>
+          {step.levelLabel && <div className="badge" style={{ alignSelf: 'center' }}>Version : {step.levelLabel}</div>}
           {step.note && <div className="warn" style={{ textAlign: 'center' }}>{step.note}</div>}
 
           {step.mode === 'time' ? (
@@ -445,6 +447,9 @@ function Summary({ aw, onSaved, onBack }: { aw: ActiveWorkout; onSaved: () => vo
   const [painLevel, setPainLevel] = useState(3)
   const [notes, setNotes] = useState('')
   const [fatigue, setFatigue] = useState(3)
+  // Feel per exercise (default ok): drives bodyweight progression and levels.
+  const doneExercises = [...new Set(aw.logs.filter((l) => !l.skipped && l.setNumber > 0 && !EXERCISE_BY_ID[l.exerciseId]?.warmup).map((l) => l.exerciseId))]
+  const [feels, setFeels] = useState<Record<string, Feel>>({})
   const unfinished = aw.idx < aw.plan.steps.length
   const doneSets = aw.logs.filter((l) => !l.skipped && l.setNumber > 0).length
 
@@ -463,7 +468,7 @@ function Summary({ aw, onSaved, onBack }: { aw: ActiveWorkout; onSaved: () => vo
         notes: notes || undefined,
       },
       // warm-up sets (setNumber 0) are not stored: they would distort progression
-      aw.logs.filter((l) => l.setNumber > 0),
+      aw.logs.filter((l) => l.setNumber > 0).map((l) => ({ ...l, feel: feels[l.exerciseId] ?? 'ok' })),
     )
     saveActive(null)
     onSaved()
@@ -474,6 +479,23 @@ function Summary({ aw, onSaved, onBack }: { aw: ActiveWorkout; onSaved: () => vo
       <h1>Bilan de séance</h1>
       <p className="muted">{aw.plan.title} · {doneSets} séries réalisées{unfinished ? ' (séance terminée avant la fin)' : ''}</p>
       {unfinished && <button onClick={onBack}>← Revenir à la séance</button>}
+      {doneExercises.length > 0 && (
+        <div className="card">
+          <div className="muted small" style={{ marginBottom: 6 }}>Comment c’était ? (optionnel, j’adapte la prochaine séance)</div>
+          {doneExercises.map((id) => (
+            <div key={id} style={{ marginTop: 8 }}>
+              <div className="small"><b>{EXERCISE_BY_ID[id]?.name}</b></div>
+              <div className="chips">
+                {([['easy', 'Trop facile'], ['ok', 'Bien'], ['hard', 'Trop dur']] as [Feel, string][]).map(([f, label]) => (
+                  <button key={f} className={`chip ${(feels[id] ?? 'ok') === f ? 'on' : ''}`} onClick={() => setFeels((x) => ({ ...x, [id]: f }))}>
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
       <label className="field">
         <span>Durée (min)</span>
         <input type="number" value={duration} onChange={(e) => setDuration(Number(e.target.value))} />

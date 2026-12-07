@@ -74,6 +74,7 @@ export function describeStep(step: WorkoutStep, bodyweight: number): { title: st
   } else if (step.loadKg != null) {
     target += ` · charge ${step.loadKg} kg (balance ≈ ${Math.round((bodyweight - step.loadKg) * 10) / 10} kg)`
   }
+  if (step.levelLabel) speech += `. Version : ${step.levelLabel}`
   if (step.variant) {
     target = `${step.variant} · ${target}`
     speech = `${name}, ${step.variant}. ${speech.slice(name.length + 2)}`

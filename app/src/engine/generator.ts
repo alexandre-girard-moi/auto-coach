@@ -82,7 +82,7 @@ function makeCtx(input: EngineInput, recovery: RecoveryState[]): Ctx {
     usable: (ex, allowManual = false) =>
       (allowManual || !ex.manualOnly) &&
       !disabled.has(ex.id) &&
-      ex.equipment.every((e) => eq.has(e) || e === 'floor') &&
+      ex.equipment.every((e) => eq.has(e) || e === 'floor' || (e === 'pullupBar' && ex.pentaHangOk && eq.has('pentaHang'))) &&
       exerciseBlocker(ex, rec) === null,
     lastDone: (id) => {
       if (!cache.has(id)) {
@@ -138,8 +138,14 @@ class Builder {
       repeatRest: ex.repeatRest ?? (ex.perSide && ex.mode === 'time' ? 5 : undefined),
       loadKg: load,
       variant: v?.label,
-      note: v?.warning,
+      note:
+        v?.warning ??
+        (ex.pentaHangOk && ex.equipment.includes('pullupBar') && !this.ctx.input.profile.equipment.includes('pullupBar')
+          ? 'Sur les poignées du Penta : corps gainé, pieds légèrement devant, pas de balancement'
+          : undefined),
       filler,
+      level: sug.level,
+      levelLabel: sug.level != null ? ex.levels?.[sug.level] : undefined,
     }
   }
 

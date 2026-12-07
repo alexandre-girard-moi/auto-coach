@@ -6,6 +6,7 @@ export interface Suggestion {
   target: number // reps or seconds per set (per repeat for timed repeats)
   loadKg?: number // added load (pull-ups) or finger load
   loadByVariant?: Record<string, number>
+  level?: number
   note?: string
 }
 
@@ -68,18 +69,50 @@ export function suggest(ex: Exercise, input: EngineInput): Suggestion {
       note: 'Protocole de référence. Pas d’augmentation automatique : effort ≤ 4/10.',
     }
   }
-  // Generic bodyweight progression on reps / seconds.
+  return suggestBodyweight(ex, hist, pain)
+}
+
+/** Session feel: any "hard" wins, then "easy" if all easy, else ok. */
+export function sessionFeel(p: SessionPerf) {
+  const feels = p.sets.map((s) => s.feel).filter(Boolean)
+  if (feels.includes('hard')) return 'hard'
+  if (feels.length && feels.every((f) => f === 'easy')) return 'easy'
+  return 'ok'
+}
+
+/**
+ * Bodyweight progression on reps / seconds and difficulty levels, driven by the
+ * declared feel: too hard -> step back, too easy -> faster increase, top of range -> next level.
+ */
+function suggestBodyweight(ex: Exercise, hist: SessionPerf[], pain: boolean): Suggestion {
   const step = ex.mode === 'time' ? 5 : 1
+  const maxLevel = (ex.levels?.length ?? 1) - 1
   const last = hist[0]
-  if (!last) return { target: ex.targetMin }
+  const startLevel = ex.levels ? ex.startLevel ?? 0 : undefined
+  if (!last) return { target: ex.targetMin, level: startLevel }
+  const level = last.sets.find((s) => s.level != null)?.level ?? startLevel
   const vals = last.sets.map((s) => (ex.mode === 'time' ? s.durationSec ?? 0 : s.reps ?? 0)).filter((v) => v > 0)
-  if (!vals.length) return { target: ex.targetMin }
-  const minV = Math.min(...vals)
-  if (pain) return { target: clamp(minV, ex.targetMin, ex.targetMax), note: 'Douleur signalée : pas de progression.' }
-  if (minV >= ex.targetMax) {
-    return { target: ex.targetMax, note: 'Haut de fourchette atteint : passe à une variante plus difficile quand tu veux.' }
+  const minV = vals.length ? Math.min(...vals) : ex.targetMin
+  const feel = sessionFeel(last)
+  const name = (l?: number) => (l != null && ex.levels ? ex.levels[l] : '')
+
+  if (pain) return { target: clamp(minV, ex.targetMin, ex.targetMax), level, note: 'Douleur signalée : pas de progression.' }
+
+  if (feel === 'hard') {
+    if (minV <= ex.targetMin && level != null && level > 0) {
+      return { target: clamp(ex.targetMin + step, ex.targetMin, ex.targetMax), level: level - 1, note: `Trop dur la dernière fois : version plus facile (${name(level - 1)}).` }
+    }
+    return { target: clamp(minV - step, ex.targetMin, ex.targetMax), level, note: 'Trop dur la dernière fois : objectif réduit.' }
   }
-  return { target: clamp(minV + step, ex.targetMin, ex.targetMax) }
+
+  const inc = feel === 'easy' ? step * 3 : step
+  if (minV >= ex.targetMax || (feel === 'easy' && minV + inc >= ex.targetMax)) {
+    if (level != null && level < maxLevel) {
+      return { target: ex.targetMin, level: level + 1, note: `Niveau suivant : ${name(level + 1)}.` }
+    }
+    return { target: ex.targetMax, level, note: ex.levels ? 'Niveau max atteint : bravo.' : undefined }
+  }
+  return { target: clamp(minV + inc, ex.targetMin, ex.targetMax), level, note: feel === 'easy' ? 'Trop facile la dernière fois : on monte plus vite.' : undefined }
 }
 
 function suggestWeightedPullup(ex: Exercise, input: EngineInput, hist: SessionPerf[], pain: boolean): Suggestion {
@@ -103,6 +136,7 @@ function suggestWeightedPullup(ex: Exercise, input: EngineInput, hist: SessionPe
   const failed = reps.some((r) => r < ex.targetMin) || minRir <= 0
 
   if (pain) return { target: ex.targetMin, loadKg: L, note: 'Douleur signalée : charge maintenue, aucune augmentation.' }
+  if (sessionFeel(last) === 'hard') return { target: ex.targetMin, loadKg: L, note: `Jugé trop dur la dernière fois : on reste à ${L} kg.` }
 
   if (allTop && minRir >= 1) {
     const jump = minRir >= 4 ? inc * 2 : inc

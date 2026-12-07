@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { db, deleteSession, saveSessionWithSets } from '../db/db'
 import { EXERCISE_BY_ID } from '../data/exercises'
-import type { ActivitySession, ExerciseSet } from '../domain/types'
+import type { ActivitySession, ExerciseSet, Feel } from '../domain/types'
 import { ChipPicker, PainPicker, range } from '../components/Form'
 import { toLocalInput } from '../lib/format'
 
@@ -50,6 +50,26 @@ export default function SessionEdit() {
       <ChipPicker label="RPE" options={range(1, 10)} value={s.rpe} onChange={(rpe) => setS({ ...s, rpe })} />
       <PainPicker value={s.pain} onChange={(pain) => setS({ ...s, pain })} />
 
+      {sets.length > 0 && (
+        <div className="card">
+          <div className="muted small">Ressenti par exercice (adapte la prochaine séance)</div>
+          {[...new Set(sets.filter((x) => !x.skipped).map((x) => x.exerciseId))].map((exId) => {
+            const cur = sets.find((x) => x.exerciseId === exId)?.feel ?? 'ok'
+            return (
+              <div key={exId} style={{ marginTop: 8 }}>
+                <div className="small"><b>{EXERCISE_BY_ID[exId]?.name ?? exId}</b></div>
+                <div className="chips">
+                  {([['easy', 'Trop facile'], ['ok', 'Bien'], ['hard', 'Trop dur']] as [Feel, string][]).map(([f, label]) => (
+                    <button key={f} className={`chip ${cur === f ? 'on' : ''}`} onClick={() => setSets((xs) => xs.map((x) => (x.exerciseId === exId ? { ...x, feel: f } : x)))}>
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )
+          })}
+        </div>
+      )}
       {sets.length > 0 && (
         <div className="card" style={{ overflowX: 'auto' }}>
           <table>

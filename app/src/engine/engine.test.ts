@@ -141,3 +141,39 @@ describe('catalogue', () => {
     for (const e of EXERCISES) expect(HOWTO[e.id], e.id).toBeDefined()
   })
 })
+
+describe('feel-based progression', () => {
+  const s: ActivitySession = { id: 7, date: ago(48), type: 'training', durationMin: 18, rpe: 6, pain: [], focus: 'complementary' }
+  const mk = (exerciseId: string, v: Partial<ExerciseSet>) => [1, 2, 3].map((n) => ({ sessionId: 7, exerciseId, setNumber: n, ...v }))
+  it('too hard at the bottom of the range drops one level', () => {
+    const sets = mk('hollow-body', { durationSec: 20, feel: 'hard' })
+    const sug = suggest(EXERCISE_BY_ID['hollow-body'], input({ sessions: [s], sets }))
+    expect(sug.level).toBe(2) // from "complet" (3) to "jambes tendues, bras le long du corps"
+  })
+  it('too easy jumps faster then moves to the next level', () => {
+    const sets = mk('pushup', { reps: 10, feel: 'easy', level: 1 })
+    const sug = suggest(EXERCISE_BY_ID['pushup'], input({ sessions: [s], sets }))
+    expect(sug.target).toBe(13)
+    const top = mk('pushup', { reps: 14, feel: 'easy', level: 1 })
+    expect(suggest(EXERCISE_BY_ID['pushup'], input({ sessions: [s], sets: top })).level).toBe(2)
+  })
+  it('ok keeps the slow progression', () => {
+    const sets = mk('dead-bug', { reps: 8, feel: 'ok', level: 1 })
+    const sug = suggest(EXERCISE_BY_ID['dead-bug'], input({ sessions: [s], sets }))
+    expect(sug.target).toBe(9)
+    expect(sug.level).toBe(1)
+  })
+})
+
+describe('equipment', () => {
+  it('hanging Penta replaces the pull-up bar for pull-ups, not for archer', () => {
+    const profile = { ...DEFAULT_PROFILE, equipment: DEFAULT_PROFILE.equipment.filter((e) => e !== 'pullupBar') }
+    const r = recommend(input({ profile }), 'maxStrength')
+    const steps = r.plan!.steps.filter((s) => s.kind === 'work' && s.exerciseId === 'weighted-pullup' && s.setNumber > 0)
+    expect(steps.length).toBeGreaterThan(0)
+    expect(steps[0].kind === 'work' && steps[0].note).toMatch(/Penta/)
+    const none = recommend(input({ profile: { ...profile, equipment: profile.equipment.filter((e) => e !== 'pentaHang') } }), 'maxStrength')
+    const ids = none.plan?.steps.map((s) => (s.kind === 'work' ? s.exerciseId : '')) ?? []
+    expect(ids).not.toContain('weighted-pullup')
+  })
+})

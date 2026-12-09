@@ -49,7 +49,7 @@ export default function Workout() {
 
   const steps = aw.plan.steps
   const done = aw.idx >= steps.length
-  if (done || finishing) return <Summary aw={aw} onSaved={() => nav('/')} onBack={() => setFinishing(false)} />
+  if (done || finishing) return <Summary aw={aw} bw={profile.bodyweightKg} onSaved={() => nav('/')} onBack={() => setFinishing(false)} />
 
   if (!started) {
     return (
@@ -292,6 +292,33 @@ function Player({
       return { ...w, logs }
     })
 
+  // Scale reading for the last timed finger set, entered during the following rest
+  // (hard to type while pulling). Also reachable after a filler.
+  const scaleIdx = (() => {
+    for (let i = aw.logs.length - 1; i >= Math.max(0, aw.logs.length - 2); i--) {
+      const l = aw.logs[i]
+      const e = EXERCISE_BY_ID[l.exerciseId]
+      if (e?.loadable && e.mode === 'time' && l.setNumber > 0 && !l.skipped) return i
+    }
+    return -1
+  })()
+  const askScale = step.kind === 'rest' && scaleIdx >= 0
+  const [scaleEdit, setScaleEdit] = useState<{ i: number; t: string } | null>(null)
+  const scaleLog = scaleIdx >= 0 ? aw.logs[scaleIdx] : undefined
+  const setScale = (v: string) => {
+    const kg = v === '' ? undefined : Number(v.replace(',', '.'))
+    const ok = kg != null && !Number.isNaN(kg)
+    update((w) => {
+      const logs = [...w.logs]
+      logs[scaleIdx] = {
+        ...logs[scaleIdx],
+        assistKg: ok ? kg : undefined,
+        loadKg: ok ? Math.round((profile.bodyweightKg - kg) * 10) / 10 : undefined,
+      }
+      return { ...w, logs }
+    })
+  }
+
   const changeLoad = (delta: number) => {
     if (step.kind !== 'work') return
     const cur = step.loadKg ?? 0
@@ -327,6 +354,26 @@ function Player({
         <div className="player-main">
           <div className="phase rest">Repos</div>
           <div className="big-timer">{fmtClock(pausedLeft ?? ((restEnd ?? now) - now) / 1000)}</div>
+          {askScale && scaleLog && (
+            <div className="card">
+              <label className="field">
+                <span className="small muted">
+                  {scaleLog.exerciseId === 'finger-test' ? 'Lecture la plus basse de la balance pendant le test (kg)' : 'Lecture de la balance pendant la série (kg) – optionnel'}
+                  {scaleLog.variant ? ` · ${scaleLog.variant}` : ''}
+                </span>
+                <input
+                  inputMode="decimal"
+                  placeholder="ex. 42"
+                  value={scaleEdit?.i === scaleIdx ? scaleEdit.t : scaleLog.assistKg != null ? String(scaleLog.assistKg) : ''}
+                  onChange={(e) => {
+                    setScaleEdit({ i: scaleIdx, t: e.target.value })
+                    setScale(e.target.value)
+                  }}
+                />
+              </label>
+              {scaleLog.loadKg != null && <div className="small">= {String(scaleLog.loadKg).replace('.', ',')} kg tirés avec les doigts</div>}
+            </div>
+          )}
           {nextDesc && (
             <div className="card" style={{ textAlign: 'center' }}>
               <div className="muted small">{nextIsFiller ? 'Pendant ce repos' : 'Ensuite'}</div>
@@ -439,7 +486,7 @@ function Player({
   )
 }
 
-function Summary({ aw, onSaved, onBack }: { aw: ActiveWorkout; onSaved: () => void; onBack: () => void }) {
+function Summary({ aw, bw, onSaved, onBack }: { aw: ActiveWorkout; bw: number; onSaved: () => void; onBack: () => void }) {
   const elapsed = Math.max(1, Math.round((Date.now() - new Date(aw.startedAt).getTime()) / 60000))
   const [duration, setDuration] = useState(Math.min(elapsed, 180))
   const [rpe, setRpe] = useState(aw.plan.focus === 'lightFingers' || aw.plan.focus === 'activeRecovery' ? 3 : 7)
@@ -452,6 +499,9 @@ function Summary({ aw, onSaved, onBack }: { aw: ActiveWorkout; onSaved: () => vo
   const [feels, setFeels] = useState<Record<string, Feel>>({})
   const unfinished = aw.idx < aw.plan.steps.length
   const doneSets = aw.logs.filter((l) => !l.skipped && l.setNumber > 0).length
+  // Finger test sets still missing their scale reading (typically the last one).
+  const missingTest = aw.logs.map((l, i) => ({ l, i })).filter(({ l }) => l.exerciseId === 'finger-test' && l.setNumber > 0 && !l.skipped && l.loadKg == null)
+  const [testScale, setTestScale] = useState<Record<number, string>>({})
 
   const save = async () => {
     const pain: PainReport[] = painZones.map((structure) => ({ structure, level: painLevel }))
@@ -468,7 +518,13 @@ function Summary({ aw, onSaved, onBack }: { aw: ActiveWorkout; onSaved: () => vo
         notes: notes || undefined,
       },
       // warm-up sets (setNumber 0) are not stored: they would distort progression
-      aw.logs.filter((l) => l.setNumber > 0).map((l) => ({ ...l, feel: feels[l.exerciseId] ?? 'ok' })),
+      aw.logs
+        .map((l, i) => {
+          const v = testScale[i] != null && testScale[i] !== '' ? Number(testScale[i].replace(',', '.')) : NaN
+          return Number.isNaN(v) ? l : { ...l, assistKg: v, loadKg: Math.round((bw - v) * 10) / 10 }
+        })
+        .filter((l) => l.setNumber > 0)
+        .map((l) => ({ ...l, feel: feels[l.exerciseId] ?? 'ok' })),
     )
     saveActive(null)
     onSaved()
@@ -479,6 +535,17 @@ function Summary({ aw, onSaved, onBack }: { aw: ActiveWorkout; onSaved: () => vo
       <h1>Bilan de séance</h1>
       <p className="muted">{aw.plan.title} · {doneSets} séries réalisées{unfinished ? ' (séance terminée avant la fin)' : ''}</p>
       {unfinished && <button onClick={onBack}>← Revenir à la séance</button>}
+      {missingTest.length > 0 && (
+        <div className="card">
+          <div className="muted small">Test de force : lecture la plus basse de la balance (kg)</div>
+          {missingTest.map(({ l, i }) => (
+            <label key={i} className="field" style={{ marginTop: 6 }}>
+              <span className="small">Essai {l.setNumber}{l.variant ? ` · ${l.variant}` : ''}</span>
+              <input inputMode="decimal" placeholder="ex. 42" value={testScale[i] ?? ''} onChange={(e) => setTestScale((x) => ({ ...x, [i]: e.target.value }))} />
+            </label>
+          ))}
+        </div>
+      )}
       {doneExercises.length > 0 && (
         <div className="card">
           <div className="muted small" style={{ marginBottom: 6 }}>Comment c’était ? (optionnel, j’adapte la prochaine séance)</div>

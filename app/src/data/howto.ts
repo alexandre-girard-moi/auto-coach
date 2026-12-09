@@ -55,6 +55,33 @@ export const HOWTO: Record<string, HowTo> = {
     mistakes: ['Arquer complètement (pouce sur l’index)', 'Charger d’un coup', 'Changer de trou d’une séance à l’autre'],
     video: 'no hang device lifting edge technique',
   },
+  'finger-test': {
+    setup:
+      'Comme le no-hang force max : Penta chargé ou suspendu, pieds au sol sur la balance. Doigts bien échauffés (l’app fait l’échauffement avant).',
+    steps: [
+      'Place les doigts sur ta prise habituelle (même trou à chaque test).',
+      'Monte en charge en 2 s, puis tire à fond pendant 6 s, sans à-coup.',
+      'Regarde la lecture la plus basse de la balance pendant l’effort.',
+      'Pendant le repos, entre cette lecture dans l’app : elle calcule ta force max (ton poids − lecture).',
+      'Deux essais par prise : l’app garde le meilleur.',
+    ],
+    mistakes: ['Tirer d’un coup sec', 'Changer de prise entre deux tests', 'Tester avec les doigts fatigués'],
+    easier: 'Si un essai fait mal, arrête le test : ce n’est pas le jour.',
+    video: 'max finger strength test no hang device',
+  },
+  'repeater-nohang': {
+    setup: 'Penta, pieds au sol sur la balance, 4 doigts semi-arqué. L’app indique la lecture de balance visée (80 % de ta force max).',
+    steps: [
+      'Au bip, tire 10 s à la charge visée.',
+      'Relâche 6 s (garde la main près de la prise).',
+      'Recommence 12 fois : l’app compte et bipe pour toi.',
+      'Si tu ne tiens plus la charge, allège en poussant sur les jambes et finis la série.',
+    ],
+    mistakes: ['Arquer complètement quand la fatigue monte', 'Lâcher la charge d’un coup en fin de tirage'],
+    easier: 'Si tu lâches avant la 8e répétition, indique « Trop dur » à la fin : la charge baisse à 75 %.',
+    harder: 'Indique « Trop facile » : la charge passe à 85 %.',
+    video: 'hangboard repeaters 10 6 protocol',
+  },
   lockoff: {
     setup: 'Suspendu à la barre, prise en supination ou pronation.',
     steps: ['Monte en traction complète.', 'Redescends jusqu’à avoir les coudes à 90° et bloque la position 5–8 s.', 'Remonte puis bloque à 120° (bras presque tendus).'],

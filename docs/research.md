@@ -38,3 +38,22 @@ Items marked **[consensus]** are coaching consensus, not backed by a specific tr
 - Session-RPE (Foster): load = RPE × minutes (https://www.ncbi.nlm.nih.gov/pmc/articles/PMC5673663/).
 - ACWR (7 d / 28 d) is disputed. Use it only as a soft warning when it goes above 1.3–1.5.
 - Finger pain overrides every metric.
+
+## Hangboard intensity studies (added 2026-12)
+
+- Devise et al. 2022, "Effects of Different Hangboard Training Intensities on Finger Grip Strength, Stamina, and Endurance", Front. Sports Act. Living 4:862782. https://doi.org/10.3389/fspor.2022.862782
+  - 54 advanced climbers, 4 weeks, 2 sessions/week (at least 1 day apart), intensity as % of a 6 s max test on a 12 mm edge.
+  - F100 (6 s max hangs, 3 min between hangs): max strength +14 %, no endurance gain.
+  - F80 (10 s on / 6 s off at 80 %, up to 12 reps, 3 sets, 8 min rest): max strength +12 % and stamina/endurance up strongly.
+  - F60: strength trend only (+6 %, not significant), endurance up. Suits injury-prone or returning climbers.
+  - Stronger climbers at baseline gained less.
+- Hermans et al. 2022, "The Effects of 10 Weeks Hangboard Training on Climbing Specific Maximal Strength, Explosive Strength, and Finger Endurance", Front. Sports Act. Living 4:888158. https://doi.org/10.3389/fspor.2022.888158
+  - 35 intermediate/advanced climbers, 10 weeks, 2 sessions/week of 7:3 repeaters graded by hold size and finger count, versus climbing only.
+  - Peak finger force +17 %, average force +18 %. RFD and dead-hang gains not significantly better than the climbing-only group.
+- Neither study measures recovery in hours.
+
+How the app applies them:
+- A 6 s finger max test with the scale ("finger-test") every 6 weeks gives the reference load per grip.
+- Max hangs (10 s at ~8/10) start at 85 % of the test, then progress +3 %.
+- One finger strength session in three is repeaters 10/6 × 12 at 80 % ("repeater-nohang"): 75 % after "too hard", 85 % after "too easy".
+- Finger strength sessions stay at about 2 per week (48–60 h finger recovery).

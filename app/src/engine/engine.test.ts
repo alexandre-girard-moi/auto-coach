@@ -177,3 +177,52 @@ describe('equipment', () => {
     expect(ids).not.toContain('weighted-pullup')
   })
 })
+
+describe('finger test and repeaters (Devise 2022)', () => {
+  const withScale = { ...DEFAULT_PROFILE, equipment: [...DEFAULT_PROFILE.equipment, 'scale' as const] }
+  const work = (r: ReturnType<typeof recommend>) =>
+    (r.plan?.steps ?? []).flatMap((s) => (s.kind === 'work' && s.setNumber > 0 ? [s] : []))
+  const testSession = (id: number, h: number): [ActivitySession, ExerciseSet[]] => [
+    { id, date: ago(h), type: 'training', durationMin: 20, rpe: 8, pain: [], focus: 'maxStrength' },
+    [
+      { sessionId: id, exerciseId: 'finger-test', setNumber: 1, durationSec: 6, variant: '4 doigts semi-arqué', loadKg: 40 },
+      { sessionId: id, exerciseId: 'finger-test', setNumber: 2, durationSec: 6, variant: '3 doigts tendu', loadKg: 30 },
+    ],
+  ]
+  const maxHang = (id: number, h: number): [ActivitySession, ExerciseSet[]] => [
+    { id, date: ago(h), type: 'training', durationMin: 20, rpe: 8, pain: [], focus: 'maxStrength' },
+    [1, 2].map((n) => ({ sessionId: id, exerciseId: 'max-nohang', setNumber: n, durationSec: 10, variant: n === 1 ? '4 doigts semi-arqué' : '3 doigts tendu', loadKg: n === 1 ? 34 : 25.5 })),
+  ]
+  const build = (...xs: [ActivitySession, ExerciseSet[]][]) => ({ sessions: xs.map((x) => x[0]), sets: xs.flatMap((x) => x[1]) })
+
+  it('asks for a reference test when a scale is available and none was done', () => {
+    const r = recommend(input({ profile: withScale }), 'maxStrength')
+    expect(work(r).some((s) => s.exerciseId === 'finger-test')).toBe(true)
+    const none = recommend(input(), 'maxStrength')
+    expect(work(none).some((s) => s.exerciseId === 'finger-test')).toBe(false)
+    expect(none.plan!.notes.join(' ')).toMatch(/Balance/)
+  })
+
+  it('max hangs are set at 85 % of the last test', () => {
+    const r = recommend(input({ profile: withScale, ...build(testSession(1, 24 * 10)) }), 'maxStrength')
+    const hangs = work(r).filter((s) => s.exerciseId === 'max-nohang')
+    expect(hangs.find((s) => s.variant === '4 doigts semi-arqué')?.loadKg).toBe(34)
+    expect(hangs.find((s) => s.variant === '3 doigts tendu')?.loadKg).toBe(25.5)
+  })
+
+  it('every third finger session is repeaters at 80 %, with rests filled', () => {
+    const data = build(testSession(1, 24 * 20), maxHang(2, 24 * 13), maxHang(3, 24 * 6))
+    const r = recommend(input({ profile: withScale, ...data }), 'maxStrength')
+    const steps = r.plan!.steps
+    const reps = work(r).filter((s) => s.exerciseId === 'repeater-nohang')
+    expect(reps.length).toBe(2)
+    expect(reps[0].loadKg).toBe(32)
+    expect(reps[0].repeats).toBe(12)
+    // the 6 min rest between the two repeater sets is filled: no idle block over 2.5 min
+    const a = steps.indexOf(reps[0])
+    const b = steps.indexOf(reps[1])
+    const between = steps.slice(a + 1, b)
+    expect(between.filter((s) => s.kind === 'work').length).toBeGreaterThanOrEqual(2)
+    expect(Math.max(...between.map((s) => (s.kind === 'rest' ? s.sec : 0)))).toBeLessThanOrEqual(150)
+  })
+})

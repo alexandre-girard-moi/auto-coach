@@ -42,6 +42,8 @@ const RISKY: Partial<Record<string, StructureId[]>> = {
   'weighted-pullup': ['pulling', 'elbowFlexors', 'shoulders', 'fingers'],
   'max-nohang': ['fingers', 'forearms'],
   'light-nohang': ['fingers', 'forearms'],
+  'finger-test': ['fingers', 'forearms'],
+  'repeater-nohang': ['fingers', 'forearms'],
 }
 
 function hasPain(input: EngineInput, ex: Exercise) {
@@ -61,6 +63,8 @@ export function suggest(ex: Exercise, input: EngineInput): Suggestion {
   const pain = hasPain(input, ex)
   if (ex.id === 'weighted-pullup') return suggestWeightedPullup(ex, input, hist, pain)
   if (ex.id === 'max-nohang') return suggestMaxNohang(ex, input, hist, pain)
+  if (ex.id === 'finger-test') return suggestFingerTest(ex, input)
+  if (ex.id === 'repeater-nohang') return suggestRepeater(ex, input, hist, pain)
   if (ex.id === 'light-nohang') {
     const lastLoads = lastLoadByVariant(hist)
     return {
@@ -175,12 +179,76 @@ function lastLoadByVariant(hist: SessionPerf[]): Record<string, number> {
   return out
 }
 
+/** Ratio between a 10 s max hang at ~8/10 and the 6 s all-out test. */
+export const MAXHANG_PCT = 0.85
+export const REPEATER_PCT = 0.8
+export const FINGER_TEST_EVERY_DAYS = 42
+
+const measuredOnly = (hist: SessionPerf[]) => hist.filter((h) => h.sets.some((s) => s.loadKg != null))
+
+/** Most recent finger test with a measured load: best pull per grip. */
+export function lastFingerTest(input: EngineInput): { date: string; byVariant: Record<string, number> } | undefined {
+  const t = measuredOnly(exerciseHistory(input, 'finger-test'))[0]
+  if (!t) return undefined
+  const byVariant: Record<string, number> = {}
+  for (const s of t.sets) {
+    if (s.loadKg == null) continue
+    const k = s.variant ?? '4 doigts semi-arqué'
+    byVariant[k] = Math.max(byVariant[k] ?? 0, s.loadKg)
+  }
+  return { date: t.date, byVariant }
+}
+
+/**
+ * Current max finger strength per grip (kg pulled): the last test, or an estimate from
+ * max hangs done since (load / 85 %) if they show more.
+ */
+export function fingerReference(input: EngineInput): Record<string, number> | undefined {
+  const test = lastFingerTest(input)
+  const ref: Record<string, number> = { ...(test?.byVariant ?? {}) }
+  const since = measuredOnly(exerciseHistory(input, 'max-nohang')).filter((h) => !test || h.date > test.date)
+  for (const [k, v] of Object.entries(lastLoadByVariant(since))) ref[k] = Math.max(ref[k] ?? 0, roundTo(v / MAXHANG_PCT, 0.5))
+  return Object.keys(ref).length ? ref : undefined
+}
+
+const scaled = (ref: Record<string, number>, pct: number) =>
+  Object.fromEntries(Object.entries(ref).map(([k, v]) => [k, roundTo(v * pct, 0.5)]))
+
+function suggestFingerTest(ex: Exercise, input: EngineInput): Suggestion {
+  const prev = lastFingerTest(input)
+  const rec = prev ? Object.entries(prev.byVariant).map(([k, v]) => `${k} ${v} kg`).join(', ') : ''
+  return {
+    target: ex.targetMin,
+    note: prev
+      ? `Nouveau test de référence (dernier : ${rec}). À fond 6 s, puis entre la lecture de la balance pendant le repos.`
+      : 'Premier test de référence : à fond 6 s, puis entre la lecture de la balance pendant le repos. Les charges des prochaines séances en découlent.',
+  }
+}
+
+function suggestRepeater(ex: Exercise, input: EngineInput, hist: SessionPerf[], pain: boolean): Suggestion {
+  const ref = fingerReference(input)
+  const last = hist[0]
+  if (pain) return { target: ex.targetMin, loadByVariant: last ? lastLoadByVariant([last]) : undefined, note: 'Douleur signalée : charge maintenue.' }
+  if (!ref) return { target: ex.targetMin, note: 'Pas encore de test : intensité à la sensation (7/10 au début, dur à la fin).' }
+  const feel = last ? sessionFeel(last) : 'ok'
+  const pct = feel === 'hard' ? 0.75 : feel === 'easy' ? 0.85 : REPEATER_PCT
+  const note =
+    feel === 'hard' ? 'Trop dur la dernière fois : 75 % de ta force max.' : feel === 'easy' ? 'Trop facile la dernière fois : 85 % de ta force max.' : '80 % de ta force max testée.'
+  return { target: ex.targetMin, loadByVariant: scaled(ref, pct), note }
+}
+
 function suggestMaxNohang(ex: Exercise, input: EngineInput, hist: SessionPerf[], pain: boolean): Suggestion {
   const measured = hist.filter((h) => h.sets.every((s) => s.loadKg != null))
+  const test = lastFingerTest(input)
+  if (test && (!measured.length || test.date > measured[0].date)) {
+    const loads = scaled(test.byVariant, MAXHANG_PCT)
+    if (pain) return { target: ex.targetMin, loadByVariant: measured.length ? lastLoadByVariant(measured) : loads, note: 'Douleur signalée : charge maintenue.' }
+    return { target: ex.targetMin, loadByVariant: loads, note: 'Charges recalculées depuis ton test : 85 % de ta force max.' }
+  }
   if (!measured.length) {
     return {
       target: ex.targetMin,
-      note: 'Charge non mesurée : intensité à la sensation (8/10). Place une balance sous tes pieds pour activer la progression automatique.',
+      note: 'Charge non mesurée : intensité à la sensation (8/10). Entre la lecture de la balance pendant le repos pour activer la progression automatique.',
     }
   }
   const loads = lastLoadByVariant(measured)

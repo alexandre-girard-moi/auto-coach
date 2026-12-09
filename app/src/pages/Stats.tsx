@@ -43,8 +43,9 @@ export default function Stats() {
       lest: Math.max(...h.sets.map((s) => s.loadKg ?? 0)),
       volume: h.sets.reduce((t, s) => t + (s.reps ?? 0) * (bw + (s.loadKg ?? 0)), 0),
     }))
-    const nohang = ['max-nohang', 'light-nohang'].flatMap((id) =>
-      exerciseHistory(input, id).flatMap((h) => h.sets.filter((s) => s.loadKg != null).map((s) => ({ date: h.date, variant: `${id === 'max-nohang' ? 'Max' : 'Léger'} · ${s.variant ?? '?'}`, load: s.loadKg! }))),
+    const NOHANG_LABEL: Record<string, string> = { 'finger-test': 'Test', 'max-nohang': 'Max', 'repeater-nohang': 'Répét.', 'light-nohang': 'Léger' }
+    const nohang = Object.keys(NOHANG_LABEL).flatMap((id) =>
+      exerciseHistory(input, id).flatMap((h) => h.sets.filter((s) => s.loadKg != null).map((s) => ({ date: h.date, variant: `${NOHANG_LABEL[id]} · ${s.variant ?? '?'}`, load: s.loadKg! }))),
     )
     const nohangVariants = [...new Set(nohang.map((n) => n.variant))]
     const nohangByDate = new Map<string, Record<string, number | string>>()

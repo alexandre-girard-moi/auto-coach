@@ -10,7 +10,7 @@ import type {
 } from '../domain/types'
 import { STATUS_ORDER, STRUCTURE_SHORT, STATUS_LABEL } from '../domain/structures'
 import { hoursBetween, type EngineInput } from './context'
-import { exerciseHistory, suggest, type Suggestion } from './progression'
+import { exerciseHistory, fingerReference, FINGER_TEST_EVERY_DAYS, lastFingerTest, suggest, type Suggestion } from './progression'
 import { deloadStatus } from './periodization'
 import { recoveryMap } from './recovery'
 
@@ -175,30 +175,34 @@ class Builder {
     for (let i = 1; i <= sets; i++) {
       this.steps.push(this.work(main, i, sets, sug))
       if (i === sets) break
-      // pick next filler that still has sets left
-      let filler: Exercise | undefined
-      for (let k = 0; k < fillers.length; k++) {
-        const f = fillers[(fi + k) % fillers.length]
-        if ((this.fillerCount.get(f.id) ?? 0) < f.defaultSets) {
-          filler = f
-          fi = (fi + k + 1) % fillers.length
-          break
-        }
-      }
       const R = main.restSec
       const tr = input.rules.transitionSec
-      if (filler) {
+      // Long rests (repeaters) chain several fillers so that only ~1-2 min stay idle.
+      let left = R
+      let count = 0
+      while (count < (R >= 300 ? 6 : 1)) {
+        let filler: Exercise | undefined
+        for (let k = 0; k < fillers.length; k++) {
+          const f = fillers[(fi + k) % fillers.length]
+          if ((this.fillerCount.get(f.id) ?? 0) < f.defaultSets) {
+            filler = f
+            fi = (fi + k + 1) % fillers.length
+            break
+          }
+        }
+        if (!filler) break
         const n = (this.fillerCount.get(filler.id) ?? 0) + 1
+        const step = this.work(filler, n, filler.defaultSets, fillerSug.get(filler.id)!, true)
+        const fw = stepDuration(step, this.ctx.byId)
+        if (count > 0 && left - tr - fw < input.rules.restAfterFillerSec) break
         this.fillerCount.set(filler.id, n)
         used.add(filler.id)
         this.rest(tr, filler.name)
-        const step = this.work(filler, n, filler.defaultSets, fillerSug.get(filler.id)!, true)
         this.steps.push(step)
-        const fw = stepDuration(step, this.ctx.byId)
-        this.rest(Math.max(Math.min(input.rules.restAfterFillerSec, R), R - tr - fw), main.name)
-      } else {
-        this.rest(R, main.name)
+        left -= tr + fw
+        count++
       }
+      this.rest(count ? Math.max(Math.min(input.rules.restAfterFillerSec, R), left) : R, main.name)
     }
     this.blocks.push({ main: main.id, filler: [...used].join(',') || undefined, sets })
   }
@@ -259,6 +263,33 @@ function pickFillers(ctx: Ctx, main: Exercise, max = 2): Exercise[] {
   return out
 }
 
+/**
+ * Which finger strength exercise today: a reference test every 6 weeks (needs a scale),
+ * repeaters at 80 % once in every 3 sessions (strength + strength-endurance, Devise 2022),
+ * otherwise max hangs (pure max strength).
+ */
+function chooseFingerMax(ctx: Ctx, b: Builder): Exercise {
+  const { input, byId } = ctx
+  const base = byId['max-nohang']
+  const test = byId['finger-test']
+  if (test && ctx.usable(test, true)) {
+    const last = lastFingerTest(input)
+    if (!last || hoursBetween(last.date, input.now) >= FINGER_TEST_EVERY_DAYS * 24) {
+      b.notes.push(last ? 'Test de force doigts : ça fait 6 semaines, on remesure pour recaler les charges.' : 'Premier test de force doigts : il sert à calculer tes charges.')
+      return test
+    }
+  } else if (!input.profile.equipment.includes('scale') && !input.profile.disabledExercises.includes('finger-test')) {
+    b.notes.push('Coche « Balance » dans Réglages pour activer le test de force doigts et des charges calculées.')
+  }
+  const rep = byId['repeater-nohang']
+  if (rep && ctx.usable(rep, true) && fingerReference(input)) {
+    const reps = exerciseHistory(input, rep.id)[0]?.date
+    const maxSince = exerciseHistory(input, 'max-nohang').filter((h) => !reps || h.date > reps).length
+    if (maxSince >= 2) return rep
+  }
+  return base
+}
+
 function warmupPull(b: Builder, ctx: Ctx) {
   const g = ctx.byId['warmup-general']
   if (g) b.straight(g, 1, 0)
@@ -288,18 +319,18 @@ export function generatePlan(focus: Focus, input: EngineInput, recovery: Recover
   if (dl.active && dl.reason && focus !== 'lightFingers' && focus !== 'activeRecovery') b.notes.push(dl.reason)
 
   if (focus === 'maxStrength') {
-    const fingers = ex('max-nohang')
+    const fingers = chooseFingerMax(ctx, b)
     const pull = ctx.usable(ex('weighted-pullup')) ? ex('weighted-pullup') : ctx.usable(ex('archer-pullup'), true) ? ex('archer-pullup') : undefined
     const hardClimbH = lastHardClimbHours(input)
     const fingersOk =
-      fingers && ctx.usable(fingers) && hardClimbH >= input.rules.minHoursFingersAfterHardClimb
+      fingers && ctx.usable(fingers, true) && hardClimbH >= input.rules.minHoursFingersAfterHardClimb
     if (!pull && !fingersOk) {
       const why = exerciseBlocker(ex('weighted-pullup'), ctx.rec)
       return { reason: why ? `Pas de force max possible aujourd’hui : ${why}.` : 'Pas de force max possible aujourd’hui (exercice désactivé ou matériel manquant).' }
     }
 
     // Estimated cost of each block to fit the time budget.
-    const blockSec = (e: Exercise, sets: number) => sets * (workDuration(e, e.targetMax, e.repeats, e.repeatRest) + e.restSec)
+    const blockSec = (e: Exercise, sets: number) => sets * workDuration(e, e.targetMax, e.repeats, e.repeatRest) + (sets - 1) * e.restSec
     const warm = 200
     let fingerSets = fingersOk ? vol(fingers.defaultSets) : 0
     let pullSets = pull ? vol(pull.defaultSets) : 0
@@ -323,10 +354,10 @@ export function generatePlan(focus: Focus, input: EngineInput, recovery: Recover
         b.steps.push({ kind: 'work', exerciseId: light.id, setNumber: 0, totalSets: 1, mode: 'time', target: 10, repeats: 4, repeatRest: 15, variant: '4 doigts', note: 'Échauffement doigts : charge progressive 30 → 70 %' })
         b.rest(90, fingers.name)
       }
-      b.paired(fingers, fingerSets, pickFillers(ctx, fingers))
+      b.paired(fingers, fingerSets, pickFillers(ctx, fingers, fingers.restSec >= 300 ? 3 : 2))
       b.notes.push('Doigts avant le tirage : la qualité des suspensions passe en premier.')
       if (pullSets) b.rest(120, pull!.name)
-    } else if (fingers && ctx.usable(fingers) === false) {
+    } else if (fingers && ctx.usable(fingers, true) === false) {
       const why = exerciseBlocker(fingers, ctx.rec)
       if (why) b.notes.push(`Pas de doigts en force aujourd’hui (${why}).`)
     } else if (fingers && hardClimbH < input.rules.minHoursFingersAfterHardClimb) {

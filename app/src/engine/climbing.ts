@@ -1,7 +1,9 @@
 import { levelAt, levelIndex, scaleById, type GradeLevel } from '../data/grades'
-import type { ActivitySession, BoulderLog, ClimbPlanType, ClimbingSessionType, RecoveryState } from '../domain/types'
+import type { ActivitySession, BoulderLog, ClimbPlanType, ClimbingSessionType, RecoveryState, StructureId } from '../domain/types'
+import { STRUCTURE_SHORT } from '../domain/structures'
 import { dayKey, hoursBetween, type EngineInput } from './context'
 import { FINGER_MAX_EXPOSURES_PER_WEEK, fingerExposures, isLimitClimb } from './fingers'
+import { repriseNearlyDone } from './pain'
 import { computeRecovery, recoveryMap } from './recovery'
 
 /**
@@ -33,6 +35,47 @@ export interface ClimbGuide {
   targetLevels: GradeLevel[]
   restTip: string
   styleOfDay?: string
+  /** Pain or return in progress: cues to protect the zone. */
+  cautions?: string[]
+}
+
+const ZONE_CUE: Partial<Record<StructureId, string>> = {
+  elbowFlexors: 'Coude : pas de blocages bras fléchis ni de jetés.',
+  forearms: 'Avant-bras : pas d’arquées ni de petites réglettes, mains ouvertes.',
+  shoulders: 'Épaule : pas de jetés ni de mouvements bras tendus au-dessus de la tête.',
+}
+const ARM_ZONES: StructureId[] = ['forearms', 'elbowFlexors', 'shoulders']
+
+/**
+ * Restrictions on climbing from pain or a return in progress (fingers, forearms, elbows, shoulders).
+ * - force: session type imposed; noLimit: no limit session; capped: volume one level lower.
+ */
+export function climbRestriction(rec: Record<StructureId, RecoveryState>): { force?: ClimbPlanType; noLimit: boolean; capped: boolean; cautions: string[]; reasons: string[] } {
+  const out = { force: undefined as ClimbPlanType | undefined, noLimit: false, capped: false, cautions: [] as string[], reasons: [] as string[] }
+  const f = rec.fingers
+  if (f.reprise) {
+    if (f.reprise.stage === 1 || !repriseNearlyDone(f.reprise)) out.noLimit = true
+    out.capped = true
+    out.cautions.push(`Reprise doigts (jour ${f.reprise.day}/${f.reprise.totalDays}) : prises franches, pas de petites réglettes, aucune douleur.`)
+    out.reasons.push(`Reprise après douleur aux doigts (jour ${f.reprise.day}/${f.reprise.totalDays}) : ${out.noLimit ? 'pas de séance limite, blocs un niveau en dessous.' : 'séance limite de nouveau possible, le contrôle du matin était bon.'}`)
+  }
+  for (const k of ARM_ZONES) {
+    const st = rec[k]
+    if (st.status !== 'pain' && !st.reprise) continue
+    out.noLimit = true
+    const cue = ZONE_CUE[k]!
+    if (st.status === 'pain' && (st.pain!.redFlag || st.pain!.level >= 4)) {
+      out.force = 'technique'
+      out.reasons.push(`Douleur ${STRUCTURE_SHORT[k].toLowerCase()} ${st.pain!.level}/10 : technique très facile seulement, ou repos.`)
+    } else {
+      out.capped = true
+      out.reasons.push(st.status === 'pain'
+        ? `Douleur ${STRUCTURE_SHORT[k].toLowerCase()} ${st.pain!.level}/10 : volume un niveau en dessous, reste sous 3/10.`
+        : `Reprise ${STRUCTURE_SHORT[k].toLowerCase()} (jour ${st.reprise!.day}/${st.reprise!.totalDays}) : pas de séance limite.`)
+    }
+    out.cautions.push(cue)
+  }
+  return out
 }
 
 export const PLAN_TO_SESSION_TYPE: Record<ClimbPlanType, ClimbingSessionType> = {
@@ -98,6 +141,23 @@ export function chooseClimbType(input: EngineInput, recovery: RecoveryState[]): 
   if (rec.fingers.status === 'pain') {
     return { type: 'technique', reasons: ['Douleur aux doigts signalée : séance technique très facile, ou repos si ça tire.'] }
   }
+  const r = climbRestriction(rec)
+  if (r.force) return { type: r.force, reasons: r.reasons }
+  if (rec.fingers.reprise?.stage === 1) return { type: 'technique', reasons: r.reasons }
+  const base = pickClimbType(input, rec, climbs, last, hLast, limitsWeek)
+  if (base.type === 'limit' && r.noLimit) return { type: 'volume', reasons: r.reasons }
+  return r.reasons.length ? { type: base.type, reasons: [...r.reasons, ...base.reasons] } : base
+}
+
+function pickClimbType(
+  input: EngineInput,
+  rec: Record<StructureId, RecoveryState>,
+  climbs: ActivitySession[],
+  last: ActivitySession | undefined,
+  hLast: number,
+  limitsWeek: number,
+): { type: ClimbPlanType; reasons: string[] } {
+  void climbs
   if (rec.fingers.status === 'fatigued' || rec.fingers.status === 'unavailable' || rec.systemic.status === 'fatigued' || rec.systemic.status === 'unavailable') {
     return { type: 'technique', reasons: ['Doigts ou fatigue générale pas récupérés : séance technique facile, l’intensité augmente le risque de blessure.'] }
   }
@@ -128,7 +188,10 @@ export function chooseClimbType(input: EngineInput, recovery: RecoveryState[]): 
 export function climbGuide(type: ClimbPlanType, input: EngineInput): ClimbGuide {
   const scale = scaleById(input.profile.gradeScale)
   const cur = effectiveLevel(input)
-  const i = levelIndex(scale, cur.id)
+  const restr = climbRestriction(recoveryMap(computeRecovery(input)))
+  // Pain or return: every level one step lower.
+  const i = levelIndex(scale, cur.id) - (restr.capped ? 1 : 0)
+  const cautions = restr.cautions.length ? restr.cautions : undefined
   const font = scale.id === 'font'
   const lv = (d: number) => levelAt(scale, i + d)
   const name = (l: GradeLevel) => (font ? l.label : `${l.label.toLowerCase()}s`)
@@ -163,6 +226,7 @@ export function climbGuide(type: ClimbPlanType, input: EngineInput): ClimbGuide 
       mainMin: 60,
       targetLevels: targets,
       restTip,
+      cautions,
     }
   }
   if (type === 'volume') {
@@ -186,6 +250,7 @@ export function climbGuide(type: ClimbPlanType, input: EngineInput): ClimbGuide 
       targetLevels: targets,
       restTip,
       styleOfDay: style,
+      cautions,
     }
   }
   const targets = [lv(-3), lv(-2)]
@@ -207,6 +272,7 @@ export function climbGuide(type: ClimbPlanType, input: EngineInput): ClimbGuide 
     targetBoulders: 15,
     targetLevels: targets,
     restTip,
+    cautions,
   }
 }
 

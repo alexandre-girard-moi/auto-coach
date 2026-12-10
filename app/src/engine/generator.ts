@@ -35,13 +35,22 @@ export function exerciseBlocker(ex: Exercise, rec: RecMap): string | null {
   for (const [k, w] of Object.entries(ex.structures) as [StructureId, number][]) {
     const st = rec[k]
     if (!st) continue
-    if (st.status === 'pain' && w >= 0.1) return `douleur signalée (${STRUCTURE_SHORT[k].toLowerCase()})`
+    const zone = STRUCTURE_SHORT[k].toLowerCase()
+    if (st.status === 'pain' && w >= 0.1) {
+      // Red flag: nothing on the zone until a medical opinion. Level >= 3: zone not loaded.
+      // Level <= 2: light / moderate work stays possible ("stay under 3/10").
+      if (st.pain?.redFlag) return `drapeau rouge (${zone}) : avis médical d’abord`
+      if ((st.pain?.level ?? 10) >= 3 || hard) return `douleur signalée (${zone})`
+    }
+    // Return after pain on elbows, shoulders, forearms: no max / power work on the zone.
+    if (st.reprise && hard && w >= 0.3 && k !== 'fingers' && k !== 'systemic') return `reprise ${zone} (jour ${st.reprise.day}/${st.reprise.totalDays}) : pas d’intensité max`
+    const status = st.status === 'pain' ? st.baseStatus : st.status
     const main = w >= 0.5
     const secondary = w >= 0.2
     let max: RecoveryStatus = 'unavailable'
     if (main) max = hard ? 'available' : 'partial'
     else if (secondary) max = hard ? 'partial' : 'fatigued'
-    if (!le(st.status, max)) return `${STRUCTURE_SHORT[k].toLowerCase()} : ${STATUS_LABEL[st.status].toLowerCase()}`
+    if (!le(status, max)) return `${zone} : ${STATUS_LABEL[status].toLowerCase()}`
   }
   return null
 }
@@ -129,6 +138,18 @@ export function stepDuration(step: WorkoutStep, byId: Record<string, Exercise>) 
   return ex ? workDuration(ex, step.target, step.repeats, step.repeatRest) : 30
 }
 
+/** Elbow / shoulder / forearm return after pain: loads -20 % on exercises loading the zone. */
+function withRepriseLoads(ex: Exercise, sug: Suggestion, rec: RecMap, notes: string[]): Suggestion {
+  const zones = (['forearms', 'elbowFlexors', 'shoulders'] as StructureId[]).filter((k) => rec[k]?.reprise && (ex.structures[k] ?? 0) >= 0.3)
+  if (!zones.length || (sug.loadKg == null && !sug.loadByVariant)) return sug
+  notes.push(`Reprise (${zones.map((k) => STRUCTURE_SHORT[k].toLowerCase()).join(', ')}) : charges −20 % sur ${ex.name.toLowerCase()}.`)
+  return {
+    ...sug,
+    loadKg: sug.loadKg != null ? Math.max(0, Math.round((sug.loadKg * 0.8) / 1.25) * 1.25) : undefined,
+    loadByVariant: sug.loadByVariant ? Object.fromEntries(Object.entries(sug.loadByVariant).map(([k, v]) => [k, Math.round(v * 0.8 * 2) / 2])) : undefined,
+  }
+}
+
 class Builder {
   steps: WorkoutStep[] = []
   blocks: WorkoutBlock[] = []
@@ -143,7 +164,21 @@ class Builder {
     return planSeconds(this.steps, this.ctx.byId)
   }
 
+  private painNoted = new Set<StructureId>()
+
+  /** Cue once per zone when an exercise loads a zone with a low-level pain. */
+  private painCue(ex: Exercise) {
+    for (const [k, w] of Object.entries(ex.structures) as [StructureId, number][]) {
+      const st = this.ctx.rec[k]
+      if (w >= 0.1 && st?.status === 'pain' && !this.painNoted.has(k)) {
+        this.painNoted.add(k)
+        this.notes.push(`Douleur légère (${STRUCTURE_SHORT[k].toLowerCase()}) : reste sous 3/10, et pas pire demain matin.`)
+      }
+    }
+  }
+
   private work(ex: Exercise, setNumber: number, totalSets: number, sug: Suggestion, filler = false): WorkoutStep {
+    if (setNumber > 0) this.painCue(ex)
     const v = ex.variants?.[(setNumber - 1) % ex.variants.length]
     let target = sug.target
     if (filler && ex.mode === 'reps' && ex.intensity !== 'light') target = Math.max(ex.targetMin - 2, Math.round(target * 0.7))
@@ -202,7 +237,7 @@ class Builder {
   /** Main exercise with optional fillers performed inside its rest periods. */
   paired(main: Exercise, sets: number, fillers: Exercise[], warmupSet = false) {
     const { input } = this.ctx
-    const sug = suggest(main, input)
+    const sug = withRepriseLoads(main, suggest(main, input), this.ctx.rec, this.notes)
     if (sug.note) this.notes.push(`${main.name} : ${sug.note}`)
     if (warmupSet && sug.loadKg != null) {
       // Ramp: 50 % x3 then 75 % x2 (approach sets, not stored).
@@ -506,8 +541,12 @@ export function generatePlan(focus: Focus, input: EngineInput, recovery: Recover
     const light = ex('light-nohang')
     if (!light || !ctx.usable(light)) return { reason: `Doigts pas disponibles${light ? ` (${exerciseBlocker(light, ctx.rec)})` : ''}.` }
     const fillers = [ex('finger-extension'), ex('band-external-rotation')].filter((e): e is Exercise => !!e && ctx.usable(e))
+    const rep = ctx.rec.fingers.reprise
+    // Finger return, first half: 4 fingers only, <= 40 % of max.
+    const lightEx = rep?.stage === 1 ? { ...light, variants: light.variants?.filter((v) => v.label.startsWith('4')) } : light
+    if (rep) b.notes.push(`Reprise doigts (jour ${rep.day}/${rep.totalDays}) : ${rep.stage === 1 ? '4 doigts seulement, ≤ 40 % de ta force max' : 'charge progressive, toujours sans douleur'}.`)
     // Deload week: one set less.
-    b.paired(light, dl.active ? Math.max(2, light.defaultSets - 1) : light.defaultSets, fillers)
+    b.paired(lightEx, dl.active ? Math.max(2, light.defaultSets - 1) : light.defaultSets, fillers)
     b.trimTrailingRest()
     b.notes.push('Effort ≤ 4/10 (30–40 % de ta force max), pieds au sol.')
     return { plan: finish(b, focus, 'No-hang léger') }
@@ -534,6 +573,8 @@ export function generatePreClimb(input: EngineInput, recovery: RecoveryState[]):
   const fingers = ctx.byId['max-nohang']
   if (!fingers || !ctx.usable(fingers)) return undefined
   if (lastHardClimbHours(input) < 48) return undefined
+  // No pre-climb block during a return after pain, or with pain / return on arms and shoulders.
+  if ((['fingers', 'forearms', 'elbowFlexors', 'shoulders'] as StructureId[]).some((k) => ctx.rec[k].reprise || ctx.rec[k].status === 'pain')) return undefined
   // Deload week: no extra finger exposure.
   if (deloadStatus(input).active) return undefined
   const b = new Builder(ctx)

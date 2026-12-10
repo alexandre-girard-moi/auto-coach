@@ -2,9 +2,12 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { db, getProfile, saveSessionWithSets } from '../db/db'
 import { HowToCard } from '../components/HowToCard'
+import { PainPicker } from '../components/Form'
+import { PainQuick } from '../components/PainQuick'
+import { dropZoneSteps } from '../lib/painStop'
 import { EXERCISE_BY_ID } from '../data/exercises'
-import { STRUCTURES } from '../domain/structures'
-import type { Feel, PainReport, StructureId, UserProfile, WorkoutStep } from '../domain/types'
+import { STRUCTURE_SHORT } from '../domain/structures'
+import type { Feel, PainReport, UserProfile, WorkoutStep } from '../domain/types'
 import { loadActive, saveActive, type ActiveWorkout } from '../lib/activeWorkout'
 import { beep, keepAwake, onVisible, speak, unlockAudio, vibrate } from '../lib/audio'
 import { planSeconds, READY_SEC } from '../engine/generator'
@@ -133,6 +136,8 @@ function Player({
   const [wakeFail, setWakeFail] = useState(false)
   // Last skipped rest or set, can be undone for 5 s.
   const [undo, setUndo] = useState<{ prev: ActiveWorkout; until: number } | null>(null)
+  const [painOpen, setPainOpen] = useState(false)
+  const [painMsg, setPainMsg] = useState<string | null>(null)
   // Warm-up sets (setNumber 0) use known moves: never treated as new.
   const isNew = useCallback(
     (id: string, setNumber = 1) => setNumber > 0 && !known.has(id) && !aw.logs.some((l) => l.exerciseId === id),
@@ -148,7 +153,8 @@ function Player({
 
   // --- enter a step ---
   useEffect(() => {
-    const key = `${aw.idx}`
+    // Step count in the key: steps removed after a pain report re-enter the current step.
+    const key = `${aw.idx}:${aw.plan.steps.length}`
     if (announced.current === key) return
     announced.current = key
     setPaused(null)
@@ -420,6 +426,25 @@ function Player({
   const nextDesc = ni >= 0 ? describeStep(effectiveStep(aw, ni), profile.bodyweightKg) : null
   const nextIsFiller = ni >= 0 && aw.plan.steps[ni].kind === 'work' && (aw.plan.steps[ni] as { filler?: boolean }).filler
 
+  // "J'ai mal": the zone is recorded, remaining steps loading it are removed.
+  const onPain = (pain: PainReport[]) => {
+    setPainOpen(false)
+    const zones = pain.map((p) => p.structure)
+    const steps = aw.plan.steps
+    const rest = dropZoneSteps(steps, aw.idx, zones)
+    const removed = steps.slice(aw.idx).filter((s) => s.kind === 'work').length - rest.filter((s) => s.kind === 'work').length
+    const names = zones.map((z) => STRUCTURE_SHORT[z].toLowerCase()).join(', ')
+    const msg = removed ? `Noté. ${removed} série${removed > 1 ? 's' : ''} sur ${names} retirée${removed > 1 ? 's' : ''}.` : `Noté. Rien d’autre ne charge ${names} dans cette séance.`
+    setPainMsg(msg)
+    say(msg, true)
+    update((w) => {
+      const next = [...w.plan.steps.slice(0, w.idx), ...rest]
+      // Current step replaced: its saved countdown no longer applies.
+      const same = JSON.stringify(next[w.idx]) === JSON.stringify(w.plan.steps[w.idx])
+      return { ...w, plan: { ...w.plan, steps: next }, timer: same ? w.timer : undefined }
+    })
+  }
+
   const d = step.kind === 'work' ? describeStep(step, profile.bodyweightKg) : null
   const pausedLeft = paused != null ? paused / 1000 : null
 
@@ -437,6 +462,12 @@ function Player({
       {undo && now < undo.until && (
         <button className="btn-ghost" onClick={undoSkip}>↶ Annuler</button>
       )}
+      {painOpen ? (
+        <PainQuick onDone={onPain} onCancel={() => setPainOpen(false)} />
+      ) : (
+        <button className="btn-ghost small" onClick={() => setPainOpen(true)}>J’ai mal</button>
+      )}
+      {painMsg && <div className="warn small">{painMsg}</div>}
 
       {step.kind === 'rest' ? (
         <div className="player-main">
@@ -594,8 +625,7 @@ function Summary({ aw, bw, onSaved, onBack }: { aw: ActiveWorkout; bw: number; o
   const elapsed = Math.max(1, Math.round((Date.now() - new Date(aw.startedAt).getTime()) / 60000))
   const [duration, setDuration] = useState(Math.min(elapsed, 180))
   const [rpe, setRpe] = useState(aw.plan.focus === 'lightFingers' || aw.plan.focus === 'activeRecovery' ? 3 : 7)
-  const [painZones, setPainZones] = useState<StructureId[]>([])
-  const [painLevel, setPainLevel] = useState(3)
+  const [pain, setPain] = useState<PainReport[]>([])
   const [notes, setNotes] = useState('')
   const [fatigue, setFatigue] = useState(3)
   // Feel per exercise (default ok): drives bodyweight progression and levels.
@@ -615,7 +645,6 @@ function Summary({ aw, bw, onSaved, onBack }: { aw: ActiveWorkout; bw: number; o
   const [lastRir, setLastRir] = useState<number | null>(null)
 
   const save = async () => {
-    const pain: PainReport[] = painZones.map((structure) => ({ structure, level: painLevel }))
     await saveSessionWithSets(
       {
         date: aw.startedAt,
@@ -707,33 +736,7 @@ function Summary({ aw, bw, onSaved, onBack }: { aw: ActiveWorkout; bw: number; o
           ))}
         </div>
       </div>
-      <div className="field">
-        <span className="muted small">Une douleur ? (laisse vide si non)</span>
-        <div className="chips">
-          {STRUCTURES.filter((s) => s.id !== 'systemic').map((s) => (
-            <button
-              key={s.id}
-              className={`chip ${painZones.includes(s.id) ? 'on' : ''}`}
-              onClick={() => setPainZones((z) => (z.includes(s.id) ? z.filter((x) => x !== s.id) : [...z, s.id]))}
-            >
-              {s.label}
-            </button>
-          ))}
-        </div>
-        {painZones.length > 0 && (
-          <>
-            <div className="muted small" style={{ marginTop: 8 }}>Intensité de la douleur</div>
-            <div className="chips">
-              {Array.from({ length: 10 }, (_, i) => i + 1).map((v) => (
-                <button key={v} className={`chip ${painLevel === v ? 'on' : ''}`} onClick={() => setPainLevel(v)}>{v}</button>
-              ))}
-            </div>
-            <div className="warn" style={{ marginTop: 8 }}>
-              La zone ne sera plus chargée jusqu’à ce que tu indiques que la douleur a disparu. Si elle persiste, consulte un professionnel de santé.
-            </div>
-          </>
-        )}
-      </div>
+      <PainPicker value={pain} onChange={setPain} title="Une douleur ? (laisse vide si non)" />
       <label className="field">
         <span>Commentaire</span>
         <textarea value={notes} onChange={(e) => setNotes(e.target.value)} />

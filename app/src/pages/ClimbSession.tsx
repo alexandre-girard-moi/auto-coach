@@ -11,6 +11,8 @@ import { loadClimb, saveClimb, startClimb, type ActiveClimb } from '../lib/activ
 import { beep, keepAwake, onVisible, speak, unlockAudio, vibrate } from '../lib/audio'
 import { fmtClock } from '../lib/format'
 import { ChipPicker, PainPicker, range } from '../components/Form'
+import { PainQuick } from '../components/PainQuick'
+import { STRUCTURE_SHORT } from '../domain/structures'
 
 /** Coloured chip for a level (colour circuits) or a plain chip (Font grades). */
 export function LevelChip({ level, on, onClick, big }: { level: GradeLevel; on?: boolean; onClick?: () => void; big?: boolean }) {
@@ -78,6 +80,7 @@ function ClimbStart({ onStart }: { onStart: (t: ClimbPlanType) => void }) {
         <div className="chips" style={{ margin: '6px 0' }}>
           {g.targetLevels.map((l) => <LevelChip key={l.id} level={l} />)}
         </div>
+        {g.cautions?.map((c, i) => <div key={i} className="warn small" style={{ marginBottom: 6 }}>{c}</div>)}
         <p className="small"><b>Échauffement :</b> {g.warmup.join(' ')}</p>
         <p className="small"><b>Séance :</b> {g.main.join(' ')}</p>
       </div>
@@ -99,6 +102,8 @@ function ClimbPlayer({ climb, update, profile }: { climb: ActiveClimb; update: (
   const projects = useMemo(() => (input ? openProjects({ ...input, now: new Date() }) : []), [input])
   const say = useCallback((t: string, priority = false) => profile.voice && speak(t, { priority }), [profile.voice])
   const [wakeFail, setWakeFail] = useState(false)
+  const [painOpen, setPainOpen] = useState(false)
+  const [painMsg, setPainMsg] = useState<string | null>(null)
 
   // Screen wake lock for the whole session, re-acquired when coming back to the app.
   useEffect(() => {
@@ -175,6 +180,7 @@ function ClimbPlayer({ climb, update, profile }: { climb: ActiveClimb; update: (
   }
 
   const top = (
+    <>
     <div className="player-top">
       <span className="muted small">{guide.title}</span>
       <span className="muted small">{fmtClock(elapsed)}</span>
@@ -182,7 +188,33 @@ function ClimbPlayer({ climb, update, profile }: { climb: ActiveClimb; update: (
         <button className="btn-ghost" onClick={() => update((c) => ({ ...c, phase: 'summary', restEnd: null }))}>Terminer</button>
       )}
       {wakeFail && <div className="warn small" style={{ width: '100%', textAlign: 'center' }}>Garde l’écran allumé : la mise en veille automatique n’a pas pu être bloquée.</div>}
+      {climb.phase !== 'summary' && !painOpen && (
+        <button className="btn-ghost small" onClick={() => setPainOpen(true)}>J’ai mal</button>
+      )}
     </div>
+    {climb.phase !== 'summary' && painOpen && (
+      <PainQuick
+        onCancel={() => setPainOpen(false)}
+        onDone={(pain) => {
+          setPainOpen(false)
+          const msg = `Douleur notée (${pain.map((p) => STRUCTURE_SHORT[p.structure].toLowerCase()).join(', ')}). Arrête les blocs : passe au retour au calme.`
+          setPainMsg(msg)
+          say(msg, true)
+          update((c) => ({ ...c, restEnd: null }))
+        }}
+      />
+    )}
+    {painMsg && climb.phase !== 'summary' && (
+      <div className="warn small">
+        {painMsg}
+        {climb.phase !== 'cooldown' && (
+          <button className="btn-primary" style={{ marginTop: 6, width: '100%' }} onClick={() => { setPainMsg(null); update((c) => ({ ...c, phase: 'cooldown', restEnd: null, current: null })) }}>
+            Aller au retour au calme
+          </button>
+        )}
+      </div>
+    )}
+    </>
   )
 
   if (climb.phase === 'warmup') {
@@ -293,6 +325,7 @@ function ClimbPlayer({ climb, update, profile }: { climb: ActiveClimb; update: (
           </div>
         )}
 
+        {guide.cautions?.map((c, i) => <div key={i} className="warn small">{c}</div>)}
         {guide.styleOfDay && <div className="muted small">Style du jour : <b>{guide.styleOfDay}</b></div>}
         <details>
           <summary className="small muted">Consignes de la séance</summary>
@@ -362,7 +395,16 @@ function ClimbSummary({ climb, onBack }: { climb: ActiveClimb; onBack: () => voi
         <input type="number" value={duration} onChange={(e) => setDuration(Number(e.target.value))} />
       </label>
       <ChipPicker label="Intensité ressentie (RPE)" options={range(1, 10)} value={rpe} onChange={setRpe} />
-      <ChipPicker label="Doigts (1 = top, 5 = douloureux)" options={range(1, 5)} value={fingerFeel} onChange={setFingerFeel} />
+      <ChipPicker
+        label="Doigts (1 = top, 5 = douloureux)"
+        options={range(1, 5)}
+        value={fingerFeel}
+        onChange={(v) => {
+          setFingerFeel(v)
+          // "Painful" fingers: open the pain report on the fingers.
+          if (v === 5 && !pain.some((p) => p.structure === 'fingers')) setPain([...pain, { structure: 'fingers', level: 3 }])
+        }}
+      />
       <ChipPicker label="Avant-bras (1 = frais, 5 = cramés)" options={range(1, 5)} value={forearm} onChange={setForearm} />
       <PainPicker value={pain} onChange={setPain} />
       <label className="field">

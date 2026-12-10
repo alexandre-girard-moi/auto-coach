@@ -1,6 +1,6 @@
 import type { Exercise, ExerciseSet, StructureId } from '../domain/types'
 import { clamp, hoursBetween, roundTo, type EngineInput } from './context'
-import { activePain } from './recovery'
+import { activePain, lastResolved, repriseFor } from './pain'
 
 export interface Suggestion {
   target: number // reps or seconds per set (per repeat for timed repeats)
@@ -203,9 +203,16 @@ export const FINGER_TEST_EVERY_DAYS = 42
 
 const measuredOnly = (hist: SessionPerf[]) => hist.filter((h) => h.sets.some((s) => s.loadKg != null))
 
+/** Finger pain resolved in the last 120 days: finger loads restart from what was done after it. */
+export function fingerCutoff(input: EngineInput): { onset: string; resolvedAt: string } | undefined {
+  const e = lastResolved(input, 'fingers')
+  return e?.resolvedAt && hoursBetween(e.resolvedAt, input.now) < 120 * 24 ? { onset: e.onset, resolvedAt: e.resolvedAt } : undefined
+}
+
 /** Most recent finger test with a measured load: best pull per grip. */
 export function lastFingerTest(input: EngineInput): { date: string; byVariant: Record<string, number> } | undefined {
-  const t = measuredOnly(exerciseHistory(input, 'finger-test'))[0]
+  const cut = fingerCutoff(input)
+  const t = measuredOnly(exerciseHistory(input, 'finger-test')).filter((h) => !cut || h.date > cut.resolvedAt)[0]
   if (!t) return undefined
   const byVariant: Record<string, number> = {}
   for (const s of t.sets) {
@@ -244,7 +251,8 @@ export function fingerReference(input: EngineInput): Record<string, number> | un
   const test = lastFingerTest(input)
   const ref: Record<string, number> = { ...(test?.byVariant ?? {}) }
   const hang = input.exercises.find((e) => e.id === 'max-nohang')
-  const since = measuredOnly(exerciseHistory(input, 'max-nohang')).filter((h) => !test || h.date > test.date)
+  const cut = fingerCutoff(input)
+  const since = measuredOnly(exerciseHistory(input, 'max-nohang')).filter((h) => (!test || h.date > test.date) && (!cut || h.date > cut.resolvedAt))
   if (hang) {
     for (const v of new Set(since.flatMap((h) => h.sets.map((s) => s.variant ?? '')))) {
       const clean = since.find((h) => variantSets(h, v).length && hangOutcome(hang, h, v) === 'clean')
@@ -282,7 +290,26 @@ function suggestRepeater(ex: Exercise, input: EngineInput, hist: SessionPerf[], 
 }
 
 function suggestMaxNohang(ex: Exercise, input: EngineInput, hist: SessionPerf[], pain: boolean): Suggestion {
-  const measured = hist.filter((h) => h.sets.every((s) => s.loadKg != null))
+  let measured = hist.filter((h) => h.sets.every((s) => s.loadKg != null))
+  const cut = fingerCutoff(input)
+  if (cut) {
+    const rep = repriseFor(input, 'fingers')
+    const after = measured.filter((h) => h.date > cut.resolvedAt)
+    if (rep) {
+      // Return, second half: 80 % of the last load before the pain, +5 % per clean session, never above it.
+      const pre = lastLoadByVariant(measured.filter((h) => h.date < cut.onset))
+      if (!Object.keys(pre).length) return { target: ex.targetMin, note: 'Reprise doigts : intensité à la sensation, 6/10 maximum, aucune douleur.' }
+      const clean = after.filter((h) => sessionFeel(h) !== 'hard' && h.sets.every((s) => (s.durationSec ?? ex.targetMin) >= ex.targetMin - 0.5)).length
+      const f = Math.min(1, 0.8 * 1.05 ** clean)
+      return {
+        target: ex.targetMin,
+        loadByVariant: scaled(pre, f),
+        note: `Reprise doigts : ${Math.round(f * 100)} % de ta charge d’avant la douleur (+5 % par séance propre).`,
+      }
+    }
+    // After the return, progression only reads sessions done since the pain was resolved.
+    measured = after
+  }
   const test = lastFingerTest(input)
   if (test && (!measured.length || test.date > measured[0].date)) {
     const loads = scaled(test.byVariant, MAXHANG_PCT)

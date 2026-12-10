@@ -33,15 +33,29 @@ export function ChipPicker<T extends string | number>({
 
 export const range = (a: number, b: number) => Array.from({ length: b - a + 1 }, (_, i) => a + i)
 
-/** Pain zones + level picker. */
-export function PainPicker({ value, onChange }: { value: PainReport[]; onChange: (p: PainReport[]) => void }) {
+/** Red-flag symptoms: any of them, or a level >= 6, means a medical opinion before loading the zone. */
+export const RED_FLAGS: { id: string; label: string; fingersOnly?: boolean }[] = [
+  { id: 'claquement', label: 'Claquement entendu ou senti' },
+  { id: 'gonflement', label: 'Gonflement ou bleu' },
+  { id: 'corde', label: 'Effet « corde d’arc » / doigt qui ne se ferme pas', fingersOnly: true },
+  { id: 'fourmillements', label: 'Fourmillements, engourdissement' },
+  { id: 'nuit', label: 'Douleur la nuit ou au repos' },
+]
+
+export const needsMedical = (p: PainReport) => (p.redFlags?.length ?? 0) > 0 || p.level >= 6
+
+/**
+ * Pain zones, one level per zone (taps only) and red flags.
+ */
+export function PainPicker({ value, onChange, title = 'Douleur ? (laisse vide si aucune)' }: { value: PainReport[]; onChange: (p: PainReport[]) => void; title?: string }) {
   const zones = value.map((p) => p.structure)
-  const level = value[0]?.level ?? 3
   const toggle = (id: StructureId) =>
-    onChange(zones.includes(id) ? value.filter((p) => p.structure !== id) : [...value, { structure: id, level }])
+    onChange(zones.includes(id) ? value.filter((p) => p.structure !== id) : [...value, { structure: id, level: 3 }])
+  const patch = (id: StructureId, pt: Partial<PainReport>) => onChange(value.map((p) => (p.structure === id ? { ...p, ...pt } : p)))
+  const label = (id: StructureId) => STRUCTURES.find((s) => s.id === id)?.label ?? id
   return (
     <div className="field" style={{ marginTop: 10 }}>
-      <div className="muted small" style={{ marginBottom: 4 }}>Douleur ? (laisse vide si aucune)</div>
+      <div className="muted small" style={{ marginBottom: 4 }}>{title}</div>
       <div className="chips">
         {STRUCTURES.filter((s) => s.id !== 'systemic').map((s) => (
           <button type="button" key={s.id} className={`chip ${zones.includes(s.id) ? 'on' : ''}`} onClick={() => toggle(s.id)}>
@@ -49,19 +63,50 @@ export function PainPicker({ value, onChange }: { value: PainReport[]; onChange:
           </button>
         ))}
       </div>
-      {value.length > 0 && (
-        <>
-          <ChipPicker
-            label="Intensité (même une douleur faible compte)"
-            options={range(1, 10)}
-            value={level}
-            onChange={(l) => onChange(value.map((p) => ({ ...p, level: l })))}
-          />
-          <div className="warn" style={{ marginTop: 8 }}>
-            La zone ne sera plus chargée tant que la douleur n’est pas levée. Si elle persiste, consulte un professionnel de santé.
+      {value.map((p) => (
+        <div key={p.structure} style={{ marginTop: 6 }}>
+          <ChipPicker label={`${label(p.structure)} : intensité /10 (même faible, ça compte)`} options={range(1, 10)} value={p.level} onChange={(level) => patch(p.structure, { level })} />
+          <div className="muted small" style={{ margin: '6px 0 4px' }}>Un de ces signes ? (touche si oui)</div>
+          <div className="chips">
+            {RED_FLAGS.filter((f) => !f.fingersOnly || p.structure === 'fingers').map((f) => {
+              const on = p.redFlags?.includes(f.id) ?? false
+              return (
+                <button
+                  type="button"
+                  key={f.id}
+                  className={`chip ${on ? 'on' : ''}`}
+                  onClick={() => patch(p.structure, { redFlags: on ? p.redFlags!.filter((x) => x !== f.id) : [...(p.redFlags ?? []), f.id] })}
+                >
+                  {f.label}
+                </button>
+              )
+            })}
           </div>
-        </>
+        </div>
+      ))}
+      {value.some(needsMedical) ? (
+        <MedicalAlert zones={value.filter(needsMedical).map((p) => label(p.structure).toLowerCase())} />
+      ) : (
+        value.length > 0 && (
+          <div className="warn" style={{ marginTop: 8 }}>
+            Jusqu’à 2/10 : travail léger possible sur la zone (reste sous 3/10, pas pire le lendemain matin). À partir de 3/10, la zone n’est plus chargée jusqu’à ce que tu dises que c’est passé.
+          </div>
+        )
       )}
+    </div>
+  )
+}
+
+/** Blocking message for red flags or strong pain. */
+export function MedicalAlert({ zones, children }: { zones: string[]; children?: ReactNode }) {
+  return (
+    <div className="warn" role="alert" style={{ marginTop: 8, borderWidth: 2 }}>
+      <b>Arrête de charger : {zones.join(', ')}.</b>
+      <div style={{ marginTop: 4 }}>
+        Ces signes peuvent indiquer une blessure (poulie, tendon). Consulte un médecin du sport ou un kiné spécialisé sous 48–72 h. Pour une poulie, une échographie confirme le diagnostic.
+      </div>
+      <div style={{ marginTop: 4 }}>La zone reste bloquée dans le coach jusqu’à ce que tu indiques « Avis médical obtenu ».</div>
+      {children}
     </div>
   )
 }

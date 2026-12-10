@@ -106,10 +106,17 @@ export function recommend(rawInput: EngineInput, forcedFocus?: Focus, opts: Reco
 
   // ---- Safety warnings ----
   for (const r of recovery) {
-    if (r.pain) {
+    const zone = STRUCTURE_SHORT[r.structure].toLowerCase()
+    if (r.pain?.redFlag) {
+      warnings.push(`Signe d’alerte (${zone}) : zone bloquée. Consulte un médecin du sport ou un kiné spécialisé sous 48–72 h.`)
+    } else if (r.pain) {
       warnings.push(
-        `Douleur signalée (${STRUCTURE_SHORT[r.structure].toLowerCase()}, ${r.pain.level}/10) : la zone n’est pas chargée. Si elle persiste, consulte un professionnel de santé.`,
+        r.pain.level <= 2
+          ? `Douleur légère (${zone}, ${r.pain.level}/10) : travail léger seulement sur la zone, reste sous 3/10 et pas pire demain matin.`
+          : `Douleur signalée (${zone}, ${r.pain.level}/10) : la zone n’est pas chargée.${r.pain.days >= 14 ? ' Douleur depuis 2 semaines : fais-la évaluer.' : ' Si elle persiste, consulte un professionnel de santé.'}`,
       )
+    } else if (r.reprise) {
+      warnings.push(`Reprise ${zone} — jour ${r.reprise.day}/${r.reprise.totalDays} : ${r.reprise.stage === 1 ? 'travail léger seulement' : 'charges progressives'}.`)
     }
   }
   // Soft load warning (ACWR is disputed: warning only, never a hard gate).

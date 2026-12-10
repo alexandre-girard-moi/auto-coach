@@ -12,6 +12,9 @@ import { loadActive, startWorkout } from '../lib/activeWorkout'
 import { loadClimb } from '../lib/activeClimb'
 import { effectiveLevel, PLAN_LABEL } from '../engine/climbing'
 import { fmtDate } from '../lib/format'
+import { MedicalAlert } from '../components/Form'
+import { ONGOING_PAIN_DAYS } from '../engine/pain'
+import type { PainCheckAnswer } from '../domain/types'
 
 const NO_CLIMB_KEY = 'auto-coach.no-climb'
 const PICKABLE: Focus[] = ['maxStrength', 'power', 'complementary', 'lightFingers', 'activeRecovery']
@@ -72,6 +75,7 @@ export default function Today() {
   }
 
   const pains = rec.recovery.filter((r) => r.pain)
+  const reprises = rec.recovery.filter((r) => r.reprise)
 
   const begin = () => {
     if (!rec.plan) return
@@ -105,6 +109,10 @@ export default function Today() {
           <Link className="btn btn-primary" to="/climb">Reprendre</Link>
         </div>
       )}
+
+      {reprises.map((r) => (
+        <RepriseCard key={r.structure} state={r} />
+      ))}
 
       {pains.map((p) => (
         <PainCheck key={p.structure} state={p} />
@@ -249,16 +257,62 @@ function RecoveryGrid({ states }: { states: RecoveryState[] }) {
 
 function PainCheck({ state }: { state: RecoveryState }) {
   const p = state.pain!
-  const days = Math.floor((Date.now() - new Date(p.date).getTime()) / 86400000)
-  const resolve = () => db.wellness.add({ date: new Date().toISOString(), pain: [], painResolved: [state.structure] })
-  const still = () => db.wellness.add({ date: new Date().toISOString(), pain: [{ structure: state.structure, level: p.level }] })
+  const zone = STRUCTURE_SHORT[state.structure]
+  const now = () => new Date().toISOString()
+  const resolve = () => db.wellness.add({ date: now(), pain: [], painResolved: [state.structure] })
+  // Same episode: the onset date is kept by the engine (engine/pain.ts).
+  const still = () => db.wellness.add({ date: now(), pain: [{ structure: state.structure, level: p.level }] })
+  const cleared = () => db.wellness.add({ date: now(), pain: [], medicalClearance: [state.structure] })
+  const since = p.days === 0 ? 'aujourd’hui' : `depuis ${p.days} j`
+  if (p.redFlag) {
+    return (
+      <MedicalAlert zones={[zone.toLowerCase()]}>
+        <div className="row" style={{ marginTop: 8 }}>
+          <button className="grow" onClick={cleared}>Avis médical obtenu</button>
+          <button className="grow" onClick={resolve}>Plus de douleur</button>
+        </div>
+      </MedicalAlert>
+    )
+  }
   return (
     <div className="warn">
-      <b>{STRUCTURE_SHORT[state.structure]}</b> : douleur {p.level}/10 signalée {days === 0 ? 'aujourd’hui' : `il y a ${days} j`}. Toujours là ?
+      <b>{zone}</b> : douleur {p.level}/10 {since}. Toujours là ?
+      {p.days >= ONGOING_PAIN_DAYS && <div style={{ marginTop: 4 }}><b>Douleur depuis 2 semaines : fais-la évaluer</b> par un médecin du sport ou un kiné.</div>}
       <div className="row" style={{ marginTop: 8 }}>
         <button className="grow" onClick={resolve}>Plus de douleur</button>
         <button className="grow" onClick={still}>Toujours là</button>
       </div>
+    </div>
+  )
+}
+
+/** Return-to-training banner, with the next-morning check after a loading session. */
+function RepriseCard({ state }: { state: RecoveryState }) {
+  const r = state.reprise!
+  const zone = STRUCTURE_SHORT[state.structure]
+  const answer = (a: PainCheckAnswer) =>
+    db.wellness.add({
+      date: new Date().toISOString(),
+      // "Pain" reopens the episode.
+      pain: a === 'pain' ? [{ structure: state.structure, level: 3 }] : [],
+      painCheck: { structure: state.structure, answer: a },
+    })
+  return (
+    <div className="card">
+      <b>Reprise {zone.toLowerCase()} — jour {r.day}/{r.totalDays}</b>
+      <div className="muted small" style={{ marginTop: 4 }}>
+        {r.stage === 1 ? 'Travail léger seulement, aucune douleur pendant ni le lendemain.' : 'Charges progressives : le coach repart de 80 % et remonte si tout va bien.'}
+      </div>
+      {r.pendingCheck && (
+        <div style={{ marginTop: 8 }}>
+          {zone} ce matin ?
+          <div className="row" style={{ marginTop: 6 }}>
+            <button className="grow" onClick={() => answer('none')}>Rien</button>
+            <button className="grow" onClick={() => answer('mild')}>Gêne légère</button>
+            <button className="grow" onClick={() => answer('pain')}>Douleur</button>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

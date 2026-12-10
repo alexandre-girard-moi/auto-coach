@@ -1,7 +1,8 @@
 import { STRUCTURES } from '../domain/structures'
+import { dayKey } from './context'
+import { activePain, lastCheckDate, lastResolved, painEpisodes, repriseFor } from './pain'
 import type {
   ExerciseSet,
-  PainReport,
   RecoveryState,
   RecoveryStatus,
   StructureId,
@@ -46,30 +47,7 @@ export function statusFor(residual: number, rules: Rules): RecoveryStatus {
   return 'unavailable'
 }
 
-/**
- * Active pain per structure: the latest report wins. A report with level 0
- * or a "resolved" mark after it clears the alert. Pain never expires by
- * itself: the coach asks the user instead.
- */
-export function activePain(input: EngineInput): Map<StructureId, PainReport & { date: string }> {
-  type Ev = { date: string; structure: StructureId; level: number; note?: string }
-  const events: Ev[] = []
-  for (const s of input.sessions) {
-    if (s.planned) continue
-    for (const p of s.pain) events.push({ date: s.date, ...p })
-  }
-  for (const w of input.wellness) {
-    for (const p of w.pain) events.push({ date: w.date, ...p })
-    for (const st of w.painResolved ?? []) events.push({ date: w.date, structure: st, level: 0 })
-  }
-  events.sort((a, b) => a.date.localeCompare(b.date))
-  const map = new Map<StructureId, PainReport & { date: string }>()
-  for (const e of events) {
-    if (e.level <= 0) map.delete(e.structure)
-    else map.set(e.structure, { structure: e.structure, level: e.level, note: e.note, date: e.date })
-  }
-  return map
-}
+export { activePain } from './pain'
 
 /** Declared general fatigue in the last 24 h adds systemic residual. */
 function declaredFatigue(input: EngineInput): number {
@@ -81,7 +59,8 @@ function declaredFatigue(input: EngineInput): number {
 }
 
 export function computeRecovery(input: EngineInput, stimuli = buildStimuli(input)): RecoveryState[] {
-  const pain = activePain(input)
+  const episodes = painEpisodes(input)
+  const pain = activePain(input, episodes)
   const extraSystemic = declaredFatigue(input)
   return STRUCTURES.map(({ id }) => {
     let residual = residualAt(stimuli, id, input.now, input.rules)
@@ -103,13 +82,26 @@ export function computeRecovery(input: EngineInput, stimuli = buildStimuli(input
       .filter((s) => (s.stress[id] ?? 0) > 0.15 && new Date(s.date) <= input.now)
       .sort((a, b) => b.date.localeCompare(a.date))[0]
     const p = pain.get(id)
+    const baseStatus = statusFor(residual, input.rules)
+    const reprise = p ? undefined : repriseFor(input, id, episodes)
+    if (reprise) {
+      // Morning check pending: a loading session after resolution, on an earlier day, not yet checked.
+      const checked = lastCheckDate(input, id, reprise.resolvedAt)
+      const load = [...stimuli]
+        .filter((s) => (s.stress[id] ?? 0) > 0.15 && s.date > reprise.resolvedAt && dayKey(s.date) < dayKey(input.now) && (!checked || s.date > checked))
+        .sort((a, b) => b.date.localeCompare(a.date))[0]
+      if (load) reprise.pendingCheck = load.date
+    }
     return {
       structure: id,
       residual,
-      status: p ? 'pain' : statusFor(residual, input.rules),
+      status: p ? 'pain' : baseStatus,
+      baseStatus,
       hoursToAvailable,
       lastActivity: last ? { date: last.date, label: last.label } : undefined,
       pain: p,
+      reprise,
+      resolvedAt: lastResolved(input, id, episodes)?.resolvedAt,
     }
   })
 }

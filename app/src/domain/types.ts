@@ -138,6 +138,31 @@ export interface PainReport {
   structure: StructureId
   level: number // 0..10
   note?: string
+  /** Red-flag symptoms (see components/Form RED_FLAGS): zone blocked until a medical opinion. */
+  redFlags?: string[]
+}
+
+/** Open pain episode of a structure (engine/pain.ts). */
+export interface ActivePain extends PainReport {
+  date: string // latest report
+  onset: string // first report of the episode ("still there" never moves it)
+  peak: number
+  redFlag: boolean
+  days: number // since onset
+}
+
+export type PainCheckAnswer = 'none' | 'mild' | 'pain'
+
+/** Graded return after a resolved pain episode. */
+export interface Reprise {
+  day: number
+  totalDays: number
+  stage: 1 | 2 // 1: light work only, 2: progressive loading
+  resolvedAt: string
+  peak: number
+  lastCheck?: PainCheckAnswer
+  /** Date of a loading session not yet followed by a morning check. */
+  pendingCheck?: string
 }
 
 export interface ActivitySession {
@@ -191,6 +216,10 @@ export interface WellnessEntry {
   fatigue?: number // 1..5 (5 = très fatigué)
   pain: PainReport[]
   painResolved?: StructureId[]
+  /** User confirmed a medical opinion for these zones (lifts a red flag block). */
+  medicalClearance?: StructureId[]
+  /** Next-morning check during a return to training. */
+  painCheck?: { structure: StructureId; answer: PainCheckAnswer }
   note?: string
 }
 
@@ -244,7 +273,12 @@ export interface RecoveryState {
   status: RecoveryStatus
   hoursToAvailable: number
   lastActivity?: { date: string; label: string }
-  pain?: PainReport & { date: string }
+  pain?: ActivePain
+  /** Status from fatigue only, ignoring pain. */
+  baseStatus: RecoveryStatus
+  reprise?: Reprise
+  /** Latest resolution of a pain episode on this structure. */
+  resolvedAt?: string
 }
 
 export interface Recommendation {

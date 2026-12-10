@@ -20,6 +20,8 @@ export const FINGER_MAX_RESIDUAL = 0.33
 export const FINGER_MIN_HOURS_BETWEEN_MAX = 44
 export const FINGER_TEST_MIN_HOURS_AFTER_CLIMB = 72
 export const FINGER_MAX_EXPOSURES_PER_WEEK = 4
+/** No finger test in the 4 weeks after a finger pain episode (prudent choice). */
+export const FINGER_TEST_DAYS_AFTER_PAIN = 28
 
 const realised = (input: EngineInput) => input.sessions.filter((s) => !s.planned && new Date(s.date) <= input.now)
 
@@ -32,7 +34,8 @@ export const isLimitClimb = (s: ActivitySession) =>
 export function lastHardClimbHours(input: EngineInput): number {
   const hard = realised(input)
     .filter((s) => s.type === 'climbing')
-    .filter((s) => s.rpe >= 7 || ['force', 'puissance', 'mixte'].includes(s.climbing?.sessionType ?? 'force'))
+    // Fingers rated 4-5/5 after the session also make it hard, whatever its type.
+    .filter((s) => s.rpe >= 7 || ['force', 'puissance', 'mixte'].includes(s.climbing?.sessionType ?? 'force') || (s.climbing?.fingerFeel ?? 0) >= 4)
     .sort((a, b) => b.date.localeCompare(a.date))[0]
   return hard ? hoursBetween(hard.date, input.now) : Infinity
 }
@@ -63,7 +66,14 @@ export function fingerExposures(input: EngineInput): number {
 /** Why maximal finger work is not possible now (null if it is). */
 export function fingerMaxBlocker(input: EngineInput, rec: Record<StructureId, RecoveryState>, exerciseId = 'max-nohang'): string | null {
   const f = rec.fingers
-  if (f.status === 'pain') return 'douleur signalée (doigts)'
+  if (f.status === 'pain') return f.pain?.redFlag ? 'drapeau rouge (doigts) : avis médical d’abord' : 'douleur signalée (doigts)'
+  // Graded return after finger pain: light work first, then max hangs only (no repeaters, no test).
+  if (f.reprise && (f.reprise.stage === 1 || exerciseId !== 'max-nohang')) {
+    return `reprise doigts (jour ${f.reprise.day}/${f.reprise.totalDays}) : ${f.reprise.stage === 1 ? 'travail léger seulement' : 'pas de répétitions ni de test'}`
+  }
+  if (exerciseId === 'finger-test' && f.resolvedAt && hoursBetween(f.resolvedAt, input.now) < FINGER_TEST_DAYS_AFTER_PAIN * 24) {
+    return `pas de test dans les ${FINGER_TEST_DAYS_AFTER_PAIN} jours qui suivent une douleur aux doigts`
+  }
   if (fingerExposures(input) >= FINGER_MAX_EXPOSURES_PER_WEEK) {
     return `déjà ${FINGER_MAX_EXPOSURES_PER_WEEK} séances doigts intenses en 7 jours`
   }

@@ -1,3 +1,4 @@
+import { appendFileSync } from 'node:fs'
 import { expect, it } from 'vitest'
 import { DEFAULT_PROFILE } from '../data/defaultProfile'
 import { EXERCISES } from '../data/exercises'
@@ -17,10 +18,12 @@ interface Day {
   fingerMax: boolean
   preClimb: boolean
   deload: boolean
+  /** Pre-climb option offered (taken or not). */
+  offered?: string[]
 }
 
-/** A user who follows every recommendation (and the pre-climb option when offered). */
-function simulate(profile: UserProfile, weeks: number): Day[] {
+/** A user who follows every recommendation (and the pre-climb option when offered, unless skipOptions). */
+function simulate(profile: UserProfile, weeks: number, skipOptions = false): Day[] {
   const sessions: ActivitySession[] = []
   const sets: ExerciseSet[] = []
   let id = 1
@@ -61,7 +64,8 @@ function simulate(profile: UserProfile, weeks: number): Day[] {
     const r = recommend(input)
     const day: Day = { key: dayKey(now), dow: now.getDay(), focus: r.focus, fingerMax: false, preClimb: false, deload: deloadStatus(input).active }
     if (r.focus === 'climbing') {
-      if (r.option) {
+      if (r.option) day.offered = r.option.notes
+      if (r.option && !skipOptions) {
         day.preClimb = true
         log(r.option, now, { preClimb: true })
       }
@@ -88,15 +92,25 @@ function simulate(profile: UserProfile, weeks: number): Day[] {
 
 const withScale = (p: Partial<UserProfile>): UserProfile => ({ ...DEFAULT_PROFILE, equipment: [...DEFAULT_PROFILE.equipment, 'scale'], ...p })
 
-function check(days: Day[]) {
+function check(days: Day[], fingerEveryWeek = true, label = '') {
   const out: string[] = []
+  for (let w = 0; w < days.length / 7; w++)
+    out.push(days.slice(w * 7, w * 7 + 7).map((d) => `${'DLMMJVS'[d.dow]}:${d.focus}${d.climb ? `(${d.climb})` : ''}${d.preClimb ? '+pre' : ''}${d.fingerMax ? '*' : ''}`).join(' '))
+  if (process.env.SIM_PRINT) console.log(out.join('\n'))
+  if (process.env.SIM_FILE) appendFileSync(process.env.SIM_FILE, `== ${label}\n${out.join('\n')}\n\n`)
   for (let w = 0; w < days.length / 7; w++) {
     const week = days.slice(w * 7, w * 7 + 7)
-    out.push(week.map((d) => `${'DLMMJVS'[d.dow]}:${d.focus}${d.climb ? `(${d.climb})` : ''}${d.preClimb ? '+pre' : ''}${d.fingerMax ? '*' : ''}`).join(' '))
     const deload = week.some((d) => d.deload)
-    if (!deload) expect(week.some((d) => d.fingerMax || d.preClimb), `week ${w + 1}: ${out[w]}`).toBe(true)
+    if (!deload && fingerEveryWeek) expect(week.some((d) => d.fingerMax || d.preClimb), `week ${w + 1}: ${out[w]}`).toBe(true)
+    // At least one rest or mobility day in every calendar week.
+    expect(week.some((d) => d.focus === 'rest' || d.focus === 'activeRecovery'), `week ${w + 1} without rest: ${out[w]}`).toBe(true)
   }
-  if (process.env.SIM_PRINT) console.log(out.join('\n'))
+  // Never 7 active days in a row.
+  let streak = 0
+  for (const d of days) {
+    streak = d.focus === 'rest' || d.focus === 'activeRecovery' ? 0 : streak + 1
+    expect(streak, `${d.key}: 7 active days in a row`).toBeLessThan(7)
+  }
   days.forEach((d, i) => {
     const heavy = ['maxStrength', 'power']
     if (heavy.includes(d.focus)) {
@@ -109,15 +123,61 @@ function check(days: Day[]) {
 
 it('fixed Tue + Sat climbing, 12 weeks: finger strength every week, never heavy the day before or two days in a row', () => {
   const days = simulate(withScale({ climbDays: [2, 6] }), 12)
-  check(days)
+  check(days, true, 'fixed Tue + Sat')
   expect(days.filter((d) => d.focus === 'climbing').length).toBe(24)
 })
 
 it('auto climbing days, 12 weeks: finger strength every week too', () => {
   const days = simulate(withScale({}), 12)
-  check(days)
+  check(days, true, 'auto 2')
   const climbs = days.filter((d) => d.focus === 'climbing').length
   // Target is 2 a week on a rolling 7-day window; with a fixed 18:00 clock a climb from the
   // same weekday still counts a week later, so a few weeks end with only one climb.
   expect(climbs).toBeGreaterThanOrEqual(18)
+})
+
+it.each([
+  ['Mon + Wed + Fri', [1, 3, 5]],
+  ['Tue + Thu + Sat', [2, 4, 6]],
+  ['Mon + Thu + Sat', [1, 4, 6]],
+])('3 climbing days (%s), 12 weeks: finger strength every week, never heavy the day before', (_, climbDays) => {
+  const days = simulate(withScale({ climbDays, weeklyClimbing: 3 }), 12)
+  check(days, true, `fixed ${climbDays.join(',')}`)
+  expect(days.filter((d) => d.focus === 'climbing').length).toBe(36)
+})
+
+it('auto climbing days at 3 a week, 12 weeks', () => {
+  const days = simulate(withScale({ weeklyClimbing: 3 }), 12)
+  check(days, true, 'auto 3')
+  expect(days.filter((d) => d.focus === 'climbing').length).toBeGreaterThanOrEqual(32)
+})
+
+/** Finger strength sessions (max hangs or pre-climb) in every 14-day window. */
+function fingerEvery2Weeks(days: Day[]) {
+  for (let i = 0; i + 14 <= days.length; i++) {
+    const win = days.slice(i, i + 14)
+    if (win.some((d) => d.deload)) continue
+    expect(win.some((d) => d.fingerMax || d.preClimb), `no finger strength from ${win[0].key}`).toBe(true)
+  }
+}
+
+it.each([
+  ['Tue + Sat', [2, 6], 2],
+  ['Mon + Wed + Fri', [1, 3, 5], 3],
+  ['Tue + Thu + Sat', [2, 4, 6], 3],
+  ['Mon + Thu + Sat', [1, 4, 6], 3],
+  ['auto 2', undefined, 2],
+  ['auto 3', undefined, 3],
+])('user who never takes the pre-climb option (%s): finger strength at least every 2 weeks', (_, climbDays, weeklyClimbing) => {
+  const days = simulate(withScale({ climbDays, weeklyClimbing }), 12, true)
+  check(days, false, `no option ${_}`)
+  if (climbDays && climbDays.length >= 3) {
+    // No free slot for a separate finger session: the pre-climb option is offered every week
+    // and says it is the weekly finger dose.
+    for (let w = 0; w < 12; w++) {
+      const week = days.slice(w * 7, w * 7 + 7)
+      if (week.some((d) => d.deload)) continue
+      expect(week.some((d) => d.offered?.[0]?.includes('ta dose de force doigts')), `week ${w + 1}`).toBe(true)
+    }
+  } else fingerEvery2Weeks(days)
 })

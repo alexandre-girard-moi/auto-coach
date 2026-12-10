@@ -20,6 +20,8 @@ interface Candidate {
 const TRAINING_FOCUS: Focus[] = ['maxStrength', 'power', 'complementary']
 
 export const TRAINING_AUTO = -1
+/** Active days among the previous 6 (yesterday included) that make today a rest day. */
+export const REST_DAY_AFTER_ACTIVE = 5
 
 /**
  * Weekly strength-session target. In "free" mode it depends on how much the user climbs:
@@ -39,6 +41,14 @@ function daysSince(input: EngineInput, pred: (f: Focus | undefined, type: string
     .filter((s) => !s.planned && new Date(s.date) <= input.now && pred(s.focus, s.type, s))
     .sort((a, b) => b.date.localeCompare(a.date))[0]
   return last ? hoursBetween(last.date, input.now) / 24 : Infinity
+}
+
+/** Calendar days between today and a moment `days` (fractional) ago. */
+function calendarDaysAgo(input: EngineInput, days: number): number {
+  const then = new Date(input.now.getTime() - days * DAY)
+  const a = new Date(input.now.getFullYear(), input.now.getMonth(), input.now.getDate()).getTime()
+  const b = new Date(then.getFullYear(), then.getMonth(), then.getDate()).getTime()
+  return Math.round((a - b) / DAY)
 }
 
 const fmtDays = (d: number) =>
@@ -118,12 +128,22 @@ export function recommend(rawInput: EngineInput, forcedFocus?: Focus, opts: Reco
   const climbPlannedTomorrow = input.planned.some((p) => p.date === tomorrow)
 
   const week = input.sessions.filter(
-    (s) => !s.planned && hoursBetween(s.date, input.now) <= 7 * 24 && hoursBetween(s.date, input.now) >= 0,
+    // Last 7 calendar days, today included (a session from the same weekday last week no longer counts).
+    (s) => !s.planned && hoursBetween(s.date, input.now) >= 0 && calendarDaysAgo(input, hoursBetween(s.date, input.now) / 24) <= 6,
   )
   const trainingWeek = week.filter((s) => isPrep(s) && TRAINING_FOCUS.includes(s.focus as Focus)).length
   const climbWeek = week.filter((s) => s.type === 'climbing').length
   const lightWeek = week.filter((s) => s.focus === 'lightFingers' || s.type === 'fingersLight').length
   const hoursSinceLight = daysSince(input, (f, t) => f === 'lightFingers' || t === 'fingersLight') * 24
+  // Active days among the 6 calendar days before today (any real session except mobility).
+  // 5 or more: today is a rest day, so a week never has more than 6 active days (recovery days, docs/research.md).
+  const activeOn = (d: number) => {
+    const k = dayKey(new Date(input.now.getTime() - d * DAY))
+    return input.sessions.some((s) => !s.planned && dayKey(s.date) === k && s.focus !== 'activeRecovery' && s.focus !== 'rest')
+  }
+  const activeDays = [1, 2, 3, 4, 5, 6].filter(activeOn).length
+  const restDue = activeDays >= REST_DAY_AFTER_ACTIVE && activeOn(1) && !climbedToday && !realisedToday.some((s) => s.focus !== 'activeRecovery')
+  const restDueReason = `${activeDays} jours actifs sur les 6 derniers : jour de repos aujourd’hui`
 
   // ---- Safety warnings ----
   for (const r of recovery) {
@@ -192,6 +212,8 @@ export function recommend(rawInput: EngineInput, forcedFocus?: Focus, opts: Reco
     (input.profile.climbScheduling ?? 'auto') === 'auto' &&
     (!climbDays.length || (missedClimbDay && !climbPlannedTomorrow))
   const daysClimb = daysSince(input, (_f, t) => t === 'climbing')
+  // Calendar days since the last climb (1 = yesterday): one full day between climbs, whatever the hour.
+  const climbCalDays = daysClimb === Infinity ? Infinity : calendarDaysAgo(input, daysClimb)
   if (autoClimb && !climbPlannedToday && !climbedToday && !opts.noClimbToday && input.profile.weeklyClimbing > 0) {
     const climbDeficit = input.profile.weeklyClimbing - climbWeek
     const r: string[] = [
@@ -200,17 +222,22 @@ export function recommend(rawInput: EngineInput, forcedFocus?: Focus, opts: Reco
     let blocked: string | undefined
     if (climbBlocked) blocked = climbBlocked
     else if (climbDeficit <= 0) blocked = 'objectif de grimpe de la semaine atteint'
-    else if (daysClimb < 2) blocked = 'grimpe il y a moins de 48 h'
+    else if (climbCalDays < 2) blocked = 'grimpe hier : un jour de récupération entre deux séances'
     else if (!['available', 'partial'].includes(recClimb.fingers.status)) blocked = 'doigts pas assez récupérés pour grimper'
     else if (exhausted) blocked = 'fatigue générale élevée'
     else if (sessionToday) blocked = 'séance de prépa déjà faite aujourd’hui'
     else if (daysSince(input, (f, _t, s) => (f === 'maxStrength' || f === 'power') && !s.preClimb) < 1.25) blocked = 'séance de force hier : tu grimperas mieux après un jour de récupération'
     // Grimper is the priority activity for bouldering performance (Saeterbakken 2024).
     // 3 days or more since the last climb: climbing goes ahead of strength work.
-    const score = 55 + climbDeficit * 15 + Math.min(daysClimb === Infinity ? 7 : daysClimb, 7) * 5 + (daysClimb >= 3 ? 40 : 0)
+    // 3+ climbs a week: climbing is the main training, it goes ahead of strength work while climbs are missing.
+    const score = 55 + (input.profile.weeklyClimbing >= 3 ? 40 : 0) + climbDeficit * 15 + Math.min(daysClimb === Infinity ? 7 : daysClimb, 7) * 5 + (daysClimb >= 3 ? 40 : 0)
     push('climbing', score, r, blocked)
   }
 
+  // 3+ climbs a week chosen by the coach: no heavy session the day after a climb while climbs are
+  // still missing, otherwise it pushes the next climb back by a day (no climb within 30 h of a heavy session).
+  const climbSoon =
+    autoClimb && input.profile.weeklyClimbing >= 3 && input.profile.weeklyClimbing - climbWeek > 0 && climbCalDays === 1 && !climbBlocked
   const pullUsable = ['pulling', 'elbowFlexors'].every((k) => rec[k as StructureId].status === 'available')
   const daysMax = daysSince(input, (f, _t, s) => f === 'maxStrength' && !s.preClimb)
   const daysPower = daysSince(input, (f) => f === 'power')
@@ -243,6 +270,8 @@ export function recommend(rawInput: EngineInput, forcedFocus?: Focus, opts: Reco
     if (exhausted) blocked = 'fatigue générale élevée'
     if (climbedToday || sessionToday) blocked = 'tu as déjà fait une séance exigeante aujourd’hui'
     if (climbPlannedTomorrow) blocked = 'tu grimpes demain : une séance lourde aujourd’hui t’arriverait fatigué au mur'
+    if (climbSoon) blocked = 'tu peux grimper demain : une séance lourde aujourd’hui repousserait ta grimpe'
+    if (restDue) blocked = restDueReason
     r.unshift(
       input.profile.mainGoal === 'maxStrength'
         ? `Ta priorité est la force maximale ; dernière séance de force ${fmtDays(daysMax)}.`
@@ -278,6 +307,8 @@ export function recommend(rawInput: EngineInput, forcedFocus?: Focus, opts: Reco
     if (daysSince(input, (f, _t, x) => (f === 'maxStrength' || f === 'power') && !x.preClimb) < 1.25) blocked = 'séance de force hier : récupère un jour'
     if (climbedToday || sessionToday) blocked = 'déjà une séance exigeante aujourd’hui'
     if (climbPlannedTomorrow) blocked = 'tu grimpes demain'
+    if (climbSoon) blocked = 'tu peux grimper demain'
+    if (restDue) blocked = restDueReason
     if (effectiveMaxPullups(input) < 12) blocked = 'moins de 12 tractions strictes : la force de base d’abord'
     push('power', s, r, blocked)
   }
@@ -299,6 +330,7 @@ export function recommend(rawInput: EngineInput, forcedFocus?: Focus, opts: Reco
     if (free.length < 2) blocked = 'gainage/épaules/poussée encore fatigués'
     if (exhausted) blocked = 'fatigue générale élevée'
     if (sessionToday) blocked = 'déjà une séance de préparation aujourd’hui'
+    if (restDue) blocked = restDueReason
     if (climbedToday) s -= 15
     // Weekly goal reached: complementary work stays possible but rest gets priority.
     if (deficit <= 0) s -= 20
@@ -315,6 +347,7 @@ export function recommend(rawInput: EngineInput, forcedFocus?: Focus, opts: Reco
     if (hoursSinceLight < input.rules.minHoursBetweenLightFingers) blocked = `moins de ${input.rules.minHoursBetweenLightFingers} h depuis le dernier no-hang`
     if (lightWeek >= input.profile.lightFingersPerWeek) blocked = `déjà ${lightWeek} séances de no-hang cette semaine (limite ${input.profile.lightFingersPerWeek})`
     if (climbedToday || climbPlannedToday) blocked = 'jour de grimpe : les doigts ont déjà leur dose'
+    if (restDue) blocked = restDueReason
     push('lightFingers', s, r, blocked)
   }
 
@@ -344,6 +377,10 @@ export function recommend(rawInput: EngineInput, forcedFocus?: Focus, opts: Reco
       r.push('Fatigue générale très élevée : repos complet.')
     }
     if (trainedToday && climbedToday) s += 50
+    if (restDue) {
+      s += 70
+      r.unshift(`${activeDays} jours d’entraînement sur les 6 derniers : un jour de repos complet aide tendons et muscles à assimiler le travail.`)
+    }
     push('rest', s, r.length ? r : ['Le repos est une recommandation à part entière.'])
   }
 
@@ -397,6 +434,18 @@ export function recommend(rawInput: EngineInput, forcedFocus?: Focus, opts: Reco
     .map((x) => ({ focus: x.focus, title: FOCUS_LABEL[x.focus], reason: x.reasons[0] ?? '' }))
 
   const climb = best.focus === 'climbing' ? chooseClimbType(input, recovery) : undefined
+  let option =
+    climb?.type === 'limit' && !preClimbToday && input.profile.mainGoal === 'maxStrength' && input.profile.equipment.includes('penta')
+      ? generatePreClimb(input, recovery)
+      : undefined
+  // 3+ fixed climbing days leave no free day 44 h after a hard climb and not before the next one:
+  // the pre-climb block is then the only finger strength dose of the week, say it clearly.
+  if (option && climbDays.length >= 3 && fingerDone === 0) {
+    option = {
+      ...option,
+      notes: ['Avec 3 jours de grimpe fixes, il n’y a pas de jour libre pour une séance de force doigts séparée : cette option est ta dose de force doigts de la semaine.', ...option.notes],
+    }
+  }
   return {
     date: input.now.toISOString(),
     focus: best.focus,
@@ -404,10 +453,7 @@ export function recommend(rawInput: EngineInput, forcedFocus?: Focus, opts: Reco
     explanation,
     warnings,
     plan: planRes.plan,
-    option:
-      climb?.type === 'limit' && !preClimbToday && input.profile.mainGoal === 'maxStrength' && input.profile.equipment.includes('penta')
-        ? generatePreClimb(input, recovery)
-        : undefined,
+    option,
     climb,
     alternatives,
     recovery,

@@ -1,3 +1,4 @@
+import { appendFileSync } from 'node:fs'
 import { expect, it } from 'vitest'
 import { DEFAULT_PROFILE } from '../data/defaultProfile'
 import { EXERCISES } from '../data/exercises'
@@ -80,10 +81,12 @@ it('auto climbing days: about 2 climbs a week, never right after heavy work', ()
     foci.push(r.focus)
   }
   if (process.env.SIM_PRINT) console.log(out.join('\n'))
+  if (process.env.SIM_FILE) appendFileSync(process.env.SIM_FILE, out.join('\n') + '\n')
   const count = (f: string) => foci.filter((x) => x === f).length
   expect(count('climbing')).toBeGreaterThanOrEqual(10)
   expect(count('climbing')).toBeLessThanOrEqual(14)
-  expect(count('maxStrength') + count('power')).toBeGreaterThanOrEqual(8)
+  // One heavy day a week at least: with 2 climbs, the rest-day rule (5 active days out of 6) leaves one heavy slot.
+  expect(count('maxStrength') + count('power')).toBeGreaterThanOrEqual(6)
   // Two hard sessions a week: limit, then mixed (limit attempts + volume) a few days later.
   expect(types.filter((t) => t === 'limit').length).toBeGreaterThanOrEqual(4)
   expect(types.filter((t) => t === 'limit' || t === 'mixed').length).toBeGreaterThanOrEqual(9)

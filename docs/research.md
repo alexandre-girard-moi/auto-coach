@@ -102,4 +102,17 @@ App rules:
 - At most 4 intense finger exposures (limit climbing or max finger work) per 7 days. This cap is a prudent choice by the app, not a study result (frequency evidence is conflicting, Quarmby 2023).
 - Max finger work starts with a stepped warm-up: 4 × 7 s at about 40 / 60 / 75 / 85 % of the target load, 45 s apart, then 2 min (plus 2 × 5 s at 90 % and 3 min before a max test). Weighted pull-ups use ramp sets at 50 % × 3 and 75 % × 2. Limit and mixed climbing warm-ups include progressive finger loading (Schweizer 2001: pulley load rises with grip load).
 - Rests are filled with low-cost fillers (no grip next to finger work) and short dynamic mobility, keeping 90 s of real rest before max-intensity sets and 60 s otherwise.
-- The current level goes up automatically after 3 sends of the next level within 60 days.
+- The current level never changes by itself: the app proposes a level up after 5 sends above it over 3 sessions (8 weeks), or a level down after 3 hard sessions with no send at the level, and the user validates. On colour scales (one colour is 2-3 Font grades), limit and mixed sessions aim at the current colour, the next one only for 1-2 tries.
+
+## Safety and scheduling rules added after the bug hunt (2026-12)
+
+These are prudent coaching rules chosen by the app, not values from a trial.
+
+- **Finger test readiness:** the test uses the same readiness rule as max hangs (residual fatigue <= 0.33, 44 h after a hard climb or a max finger session). Fully fresh fingers and 72 h after climbing left no day for it with a Tue + Sat schedule. A test on slightly tired fingers reads a little low, so derived loads stay on the safe side. A test done without a scale reading is not repeated for 6 weeks.
+- **Red flags:** an episode with a red flag (snap, swelling, bowstringing, tingling, night pain, or >= 6/10) cannot be closed with "no more pain" before a medical opinion. After the opinion, repeating the same level does not raise the flag again. After an explicit red flag the return lasts 42 days (suspected pulley rupture: easy climbing after about 4 weeks, Schöffl et al.). Pain reported during a return reopens the same episode (same onset and peak).
+- **Graded return on arms and shoulders:** first half, technique climbing and no max or power work on the zone; second half, strength exercises come back from 80 % of the pre-pain load, +5 % per clean session; power and the exercises loading the zone the most (archer, lock-off) wait for the end of the return.
+- **Return after a break** (10 days or more without training or climbing): first sessions below the limit (volume, then mixed), no pre-climb finger block, loads restart at 90 %. Tendons lose their adaptation to load faster than muscle strength is lost.
+- **Deload:** deload sessions are never the baseline for progression (the next session goes back to the normal load). The deload cuts the sets actually done after fitting the session to the time budget (fingers 3 to 2, pull-ups 2 to 1).
+- **Weekly targets:** the prep target is a ceiling: once reached, no more heavy sessions, unless the weekly finger target is not met yet. Finger target: 2 sessions a week (Devise 2022, Hermans 2022), 1 in a deload week. Power never follows a heavy day.
+- **Usual climbing days:** a skipped usual day can be made up in the following days, never the day before the next usual day.
+- **Pull-up base:** 3 strict sets of 8 or more without "too hard" count as 12 pull-ups (unlocks archer pull-ups, power, and weighted pull-ups when weights are available). Without a band, the band-assisted level is skipped.

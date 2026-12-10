@@ -67,14 +67,17 @@ export default function Today() {
   const planned = withClimbDays({ ...input, now: new Date() }).planned
   const plannedToday = planned.some((p) => p.date === today) && noClimb !== today
   const plannedTomorrow = planned.some((p) => p.date === tomorrow)
+  const climbDays = input.profile.climbDays ?? []
+  const usualToday = climbDays.includes(new Date().getDay())
+  const usualTomorrow = climbDays.includes(new Date(Date.now() + 86400000).getDay())
   const togglePlan = async (date: string, on: boolean) => {
     if (on) {
       if (date === today) setNoClimbToday(false)
       await db.planned.put({ date })
     } else {
       await db.planned.where('date').equals(date).delete()
-      // A usual climbing day can only be skipped for today.
-      if (date === today && !input.planned.some((p) => p.date === date)) setNoClimbToday(true)
+      // A usual climbing day (Settings) stays planned after the delete: skip it for today only.
+      if (date === today && usualToday) setNoClimbToday(true)
     }
   }
 
@@ -253,10 +256,11 @@ export default function Today() {
           <button className={`chip ${plannedToday ? 'on' : ''}`} onClick={() => togglePlan(today, !plannedToday)}>
             Je grimpe aujourd’hui
           </button>
-          <button className={`chip ${plannedTomorrow ? 'on' : ''}`} onClick={() => togglePlan(tomorrow, !plannedTomorrow)}>
+          <button className={`chip ${plannedTomorrow ? 'on' : ''}`} disabled={usualTomorrow} onClick={() => togglePlan(tomorrow, !plannedTomorrow)}>
             Je grimpe demain
           </button>
         </div>
+        {usualTomorrow && <p className="muted small">Demain est un de tes jours de grimpe habituels (modifiable dans Réglages). Le jour même, « Pas de salle aujourd’hui » le saute.</p>}
         <p className="muted small">Une séance prévue n’est pas comptée comme réalisée : enregistre-la après.</p>
       </div>
 
@@ -341,8 +345,9 @@ function PainCheck({ state }: { state: RecoveryState }) {
       <MedicalAlert zones={[zone.toLowerCase()]}>
         <div className="row" style={{ marginTop: 8 }}>
           <button className="grow" onClick={cleared}>Avis médical obtenu</button>
-          <button className="grow" onClick={resolve}>Plus de douleur</button>
         </div>
+        {/* No "Plus de douleur" here: a red flag needs a medical opinion first, even once the pain is gone. */}
+        <p className="small" style={{ marginTop: 6 }}>Même si la douleur est passée : un claquement ou un gonflement peut cacher une lésion. Après l’avis médical, tu pourras indiquer la fin de la douleur.</p>
       </MedicalAlert>
     )
   }

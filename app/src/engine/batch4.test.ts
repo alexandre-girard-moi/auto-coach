@@ -27,9 +27,11 @@ const strength = (id: number, days: number, extra: Partial<ActivitySession> = {}
 })
 
 describe('mixed climbing session', () => {
-  it('limit attempts first (rouge, blanc, 3 min), then volume (violet, 90 s) after 40 min', () => {
+  it('limit attempts first (rouge, blanc only for 1-2 tries, 3 min), then volume (violet, 90 s) after 40 min', () => {
     const g = climbGuide('mixed', input())
-    expect(g.targetLevels.map((l) => l.id)).toEqual(['rouge', 'blanc'])
+    // Colour scale: one colour is 2-3 Font grades, the next colour is not a main target.
+    expect(g.targetLevels.map((l) => l.id)).toEqual(['rouge'])
+    expect(g.main.join(' ')).toContain('blanc te tente ? 1–2 essais max')
     expect(g.restSec).toBe(180)
     expect(g.switchAfterMin).toBe(40)
     expect(g.second?.restSec).toBe(90)
@@ -109,14 +111,15 @@ describe('deload rework', () => {
     expect(deloadStatus(input({ sessions: sore })).reason).toMatch(/4\/5/)
   })
 
-  it('deload week: max hangs only, 3 sets at -10 %, no test', () => {
+  it('deload week: max hangs only, fewer sets at -10 %, no test', () => {
     const sessions = [29, 22, 15, 8, 3].map((d, i) => strength(i + 1, d))
     const test: ExerciseSet = { sessionId: 1, exerciseId: 'finger-test', setNumber: 1, durationSec: 6, loadKg: 50, variant: '4 doigts semi-arqué' }
     // Test 29 days ago: no new test due anyway; check the deload loads.
     const r = recommend(input({ sessions, sets: [test] }), 'maxStrength')
     expect(r.plan!.deload).toBe(true)
     const hangs = works(r.plan!.steps).filter((s) => s.exerciseId === 'max-nohang')
-    expect(hangs.length).toBe(3)
+    // Normal session fitted to 30 min has 3 sets: the deload does 2.
+    expect(hangs.length).toBe(2)
     const normal = suggest(EXERCISES.find((e) => e.id === 'max-nohang')!, input({ sessions, sets: [test] })).loadByVariant!['4 doigts semi-arqué']
     expect(hangs[0].loadKg).toBe(Math.round(normal * 0.9 * 2) / 2)
     expect(works(r.plan!.steps).some((s) => s.exerciseId === 'finger-test' || s.exerciseId === 'repeater-nohang')).toBe(false)

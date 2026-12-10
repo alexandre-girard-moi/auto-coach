@@ -250,7 +250,7 @@ describe('guided bouldering', async () => {
   it('fresh climber gets a limit session on red and white (Climb Up)', () => {
     expect(type([])).toBe('limit')
     const g = climbGuide('limit', input())
-    expect(g.targetLevels.map((l) => l.id)).toEqual(['rouge', 'blanc'])
+    expect(g.targetLevels.map((l) => l.id)).toEqual(['rouge'])
     expect(g.restSec).toBe(180)
   })
 

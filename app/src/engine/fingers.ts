@@ -12,13 +12,17 @@ import { computeRecovery } from './recovery'
  * and controlled, so they use their own rule: residual <= 0.33, at least 44 h after hard
  * climbing and after the previous max finger session, and at most 4 intense finger exposures
  * (limit climbing, pre-climb block, max hangs, repeaters, test) in 7 rolling days.
- * The test is stricter: fingers fully available and 72 h after hard climbing.
+ * The test uses the same readiness rule: with a Tue + Sat climbing schedule, asking for fully
+ * fresh fingers and 72 h after climbing left no day at all for it (Thursday is ~48 h after
+ * Tuesday, Friday is the day before a climb). A test on slightly tired fingers only reads a bit
+ * low, which keeps the derived loads on the safe side.
  */
 
 export const FINGER_MAX_IDS = ['max-nohang', 'repeater-nohang', 'finger-test']
 export const FINGER_MAX_RESIDUAL = 0.33
 export const FINGER_MIN_HOURS_BETWEEN_MAX = 44
-export const FINGER_TEST_MIN_HOURS_AFTER_CLIMB = 72
+/** Same delay as max hangs (see above). */
+export const FINGER_TEST_MIN_HOURS_AFTER_CLIMB = 44
 export const FINGER_MAX_EXPOSURES_PER_WEEK = 4
 /** No finger test in the 4 weeks after a finger pain episode (prudent choice). */
 export const FINGER_TEST_DAYS_AFTER_PAIN = 28
@@ -78,10 +82,7 @@ export function fingerMaxBlocker(input: EngineInput, rec: Record<StructureId, Re
     return `déjà ${FINGER_MAX_EXPOSURES_PER_WEEK} séances doigts intenses en 7 jours`
   }
   const hardClimb = lastHardClimbHours(input)
-  if (exerciseId === 'finger-test') {
-    if (f.status !== 'available') return `doigts : ${STATUS_LABEL[f.status].toLowerCase()} (le test demande des doigts totalement frais)`
-    if (hardClimb < FINGER_TEST_MIN_HOURS_AFTER_CLIMB) return `séance de bloc intense il y a moins de ${FINGER_TEST_MIN_HOURS_AFTER_CLIMB} h (test)`
-  } else {
+  {
     // A pre-climb block and its climbing session count as one exposure: its own load is
     // already covered by the delay between max finger sessions below.
     const residual = realised(input).some((s) => s.preClimb && hoursBetween(s.date, input.now) < 72)

@@ -14,6 +14,7 @@ import { effectiveMaxPullups, exerciseHistory, fingerReference, FINGER_TEST_EVER
 import { DELOAD_FINGER_FACTOR, DELOAD_FINGER_SETS, deloadStatus } from './periodization'
 import { recoveryMap } from './recovery'
 import { FINGER_MAX_IDS, fingerMaxBlocker, lastHardClimbHours } from './fingers'
+import { returnFromBreak } from './breaks'
 
 export const FOCUS_LABEL: Record<Focus, string> = {
   climbing: 'Séance d’escalade',
@@ -42,8 +43,16 @@ export function exerciseBlocker(ex: Exercise, rec: RecMap): string | null {
       if (st.pain?.redFlag) return `drapeau rouge (${zone}) : avis médical d’abord`
       if ((st.pain?.level ?? 10) >= 3 || hard) return `douleur signalée (${zone})`
     }
-    // Return after pain on elbows, shoulders, forearms: no max / power work on the zone.
-    if (st.reprise && hard && w >= 0.3 && k !== 'fingers' && k !== 'systemic') return `reprise ${zone} (jour ${st.reprise.day}/${st.reprise.totalDays}) : pas d’intensité max`
+    // Return after pain on elbows, shoulders, forearms: first half, no max / power work on the
+    // zone; second half, strength work comes back with reduced loads (progressive loading), but
+    // power work and the exercises that load the zone the most stay out until the end.
+    if (st.reprise && hard && w >= 0.3 && k !== 'fingers' && k !== 'systemic' && (st.reprise.stage === 1 || ex.intensity === 'power' || w >= 0.9)) {
+      return `reprise ${zone} (jour ${st.reprise.day}/${st.reprise.totalDays}) : pas d’intensité max`
+    }
+    // Finger return, first half: no dynamic catches on the bar (strict pulling stays possible).
+    if (k === 'fingers' && st.reprise?.stage === 1 && ex.intensity === 'power' && w >= 0.2) {
+      return `reprise doigts (jour ${st.reprise.day}/${st.reprise.totalDays}) : pas d’explosif`
+    }
     const status = st.status === 'pain' ? st.baseStatus : st.status
     const main = w >= 0.5
     const secondary = w >= 0.2
@@ -153,7 +162,7 @@ function scaleSug(sug: Suggestion, f: number): Suggestion {
 /** Elbow / shoulder / forearm return after pain: loads -20 % on exercises loading the zone. */
 function withRepriseLoads(ex: Exercise, sug: Suggestion, rec: RecMap, notes: string[]): Suggestion {
   const zones = (['forearms', 'elbowFlexors', 'shoulders'] as StructureId[]).filter((k) => rec[k]?.reprise && (ex.structures[k] ?? 0) >= 0.3)
-  if (!zones.length || (sug.loadKg == null && !sug.loadByVariant)) return sug
+  if (!zones.length || sug.reprise || (sug.loadKg == null && !sug.loadByVariant)) return sug
   notes.push(`Reprise (${zones.map((k) => STRUCTURE_SHORT[k].toLowerCase()).join(', ')}) : charges −20 % sur ${ex.name.toLowerCase()}.`)
   return {
     ...sug,
@@ -380,10 +389,20 @@ function chooseFingerMax(ctx: Ctx, b: Builder, deload = false): Exercise {
     b.notes.push(`Test de force doigts à ta 3e séance doigts (après ${2 - hangSessions} séance${hangSessions === 1 ? '' : 's'} de suspensions pour prendre tes repères).`)
   } else if (test && ctx.usable(test, true)) {
     const last = lastFingerTest(input)
-    if (!last || hoursBetween(last.date, input.now) >= FINGER_TEST_EVERY_DAYS * 24) {
+    // A test done without entering the scale reading still counts: no new all-out test every session.
+    const lastDone = exerciseHistory(input, 'finger-test')[0]
+    const unmeasured = lastDone && (!last || lastDone.date > last.date) && hoursBetween(lastDone.date, input.now) < FINGER_TEST_EVERY_DAYS * 24
+    if (unmeasured) {
+      b.notes.push('Ton dernier test n’a pas de lecture de balance : suspensions à la sensation (8/10). Au prochain test, entre la lecture pendant le repos.')
+    } else if (!last || hoursBetween(last.date, input.now) >= FINGER_TEST_EVERY_DAYS * 24) {
       b.notes.push(last ? 'Test de force doigts : ça fait 6 semaines, on remesure pour recaler les charges.' : 'Premier test de force doigts : il sert à calculer tes charges.')
       return test
     }
+  } else if (test && test.equipment.every((e) => input.profile.equipment.includes(e)) && !input.profile.disabledExercises.includes(test.id)) {
+    // Test due but not possible today: say why instead of silently doing max hangs.
+    const last = lastFingerTest(input)
+    const why = ctx.blocker(test)
+    if (why && !input.profile.under18 && ctx.usable(base) && (!last || hoursBetween(last.date, input.now) >= FINGER_TEST_EVERY_DAYS * 24)) b.notes.push(`Test de force doigts reporté (${why}).`)
   } else if (!input.profile.equipment.includes('scale') && input.profile.equipment.includes('penta') && !input.profile.disabledExercises.includes('finger-test')) {
     b.notes.push('Coche « Balance » dans Réglages pour activer le test de force doigts et des charges calculées.')
   }
@@ -444,6 +463,15 @@ function warmupPull(b: Builder, ctx: Ctx) {
   b.rest(45, 'Bloc principal')
 }
 
+/** Finger / pull set counts that fit the budget: pull shrinks first down to 2, fingers down to 3. */
+function fitBudget(f: number, p: number, over: (f: number, p: number) => boolean) {
+  while (over(f, p) && (f > 3 || p > 2)) {
+    if (p > 2 && (p >= f || f <= 3)) p--
+    else f--
+  }
+  return { f, p }
+}
+
 export interface GenerateResult {
   plan?: WorkoutPlan
   reason?: string
@@ -468,7 +496,6 @@ export function generatePlan(focus: Focus, input: EngineInput, recovery: Recover
     const fingerFactor = dl.active && fingers.id === 'max-nohang' ? DELOAD_FINGER_FACTOR : 1
     const grip = input.profile.pentaGrip?.trim()
     if (grip) b.notes.push(`Prise Penta : ${grip} (la même à chaque séance).`)
-    if (fingerFactor < 1) b.notes.push(`Décharge doigts : ${DELOAD_FINGER_SETS} séries à −10 %.`)
     // Pull choice from the strict pull-ups the user can do: base work up to 10, added load above,
     // archer pull-ups (no weights) from 12.
     const maxPull = effectiveMaxPullups(input)
@@ -494,11 +521,13 @@ export function generatePlan(focus: Focus, input: EngineInput, recovery: Recover
       if (extraNote) nb.notes.push(extraNote)
       warmupPull(nb, ctx)
       if (fingerSets) {
+        if (fingerFactor < 1) nb.notes.push(`Décharge doigts : ${fingerSets} séries à −10 %.`)
         fingerWarmup(nb, ctx, fingers, fingerFactor)
         nb.paired(fingers, fingerSets, pickFillers(ctx, fingers), false, fingerFactor)
         nb.notes.push('Doigts avant le tirage : la qualité des suspensions passe en premier.')
         if (pullSets) nb.restWithMobility(120, pull!.name, 60)
-      } else if (fingers) {
+      } else if (fingers && fingers.equipment.every((e) => input.profile.equipment.includes(e)) && !input.profile.disabledExercises.includes(fingers.id)) {
+        // (no note when the user simply has no finger equipment)
         const why = ctx.blocker(fingers)
         if (why) nb.notes.push(`Pas de doigts en force aujourd’hui (${why}).`)
       }
@@ -506,8 +535,15 @@ export function generatePlan(focus: Focus, input: EngineInput, recovery: Recover
       nb.trimTrailingRest()
       return nb
     }
-    let fingerSets = fingersOk ? (fingerFactor < 1 ? Math.min(DELOAD_FINGER_SETS, fingers.defaultSets) : vol(fingers.defaultSets)) : 0
-    let pullSets = pull ? vol(pull.defaultSets) : 0
+    // Normal volume first, fitted to the time budget; a deload then cuts what would really be done
+    // (cutting the default counts did nothing when the budget had already shrunk them).
+    let fingerSets = fingersOk ? fingers.defaultSets : 0
+    let pullSets = pull ? pull.defaultSets : 0
+    if (dl.active) {
+      const fit = fitBudget(fingerSets, pullSets, (f, p) => build(f, p).seconds > budget)
+      fingerSets = fit.f ? Math.min(DELOAD_FINGER_SETS, Math.max(2, fit.f - 1)) : 0
+      pullSets = fit.p ? (fingerSets ? Math.max(1, Math.round(fit.p * dl.volumeFactor)) : vol(fit.p)) : 0
+    }
     let nb = build(fingerSets, pullSets)
     // Shrink pull first down to 2 sets (secondary block), fingers down to 3.
     while (nb.seconds > budget && (fingerSets > 3 || pullSets > 2)) {
@@ -622,8 +658,8 @@ export function generatePreClimb(input: EngineInput, recovery: RecoveryState[]):
   if (lastHardClimbHours(input) < 48) return undefined
   // No pre-climb block during a return after pain, or with pain / return on arms and shoulders.
   if ((['fingers', 'forearms', 'elbowFlexors', 'shoulders'] as StructureId[]).some((k) => ctx.rec[k].reprise || ctx.rec[k].status === 'pain')) return undefined
-  // Deload week: no extra finger exposure.
-  if (deloadStatus(input).active) return undefined
+  // Deload week, or first days back after a break: no extra finger exposure.
+  if (deloadStatus(input).active || returnFromBreak(input)) return undefined
   const b = new Builder(ctx)
   fingerWarmup(b, ctx, fingers)
   b.paired(fingers, 3, [])

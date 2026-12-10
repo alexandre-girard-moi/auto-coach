@@ -4,6 +4,7 @@ import { STRUCTURE_SHORT } from '../domain/structures'
 import { calendarDays, dayKey, hoursBetween, type EngineInput } from './context'
 import { FINGER_MAX_EXPOSURES_PER_WEEK, fingerExposures, isLimitClimb } from './fingers'
 import { repriseNearlyDone } from './pain'
+import { returnFromBreak } from './breaks'
 import { deloadStatus } from './periodization'
 import { computeRecovery, recoveryMap } from './recovery'
 
@@ -72,9 +73,14 @@ export function climbRestriction(rec: Record<StructureId, RecoveryState>): { for
     if (st.status !== 'pain' && !st.reprise) continue
     out.noLimit = true
     const cue = ZONE_CUE[k]!
-    if (st.status === 'pain' && (st.pain!.redFlag || st.pain!.level >= 4)) {
+    // Same threshold as the pain warning: from 3/10 the zone is not loaded.
+    if (st.status === 'pain' && (st.pain!.redFlag || st.pain!.level >= 3)) {
       out.force = 'technique'
       out.reasons.push(`Douleur ${STRUCTURE_SHORT[k].toLowerCase()} ${st.pain!.level}/10 : technique très facile seulement, ou repos.`)
+    } else if (st.reprise?.stage === 1) {
+      // First half of the return: light work only, as the banner says.
+      out.force = 'technique'
+      out.reasons.push(`Reprise ${STRUCTURE_SHORT[k].toLowerCase()} (jour ${st.reprise.day}/${st.reprise.totalDays}) : technique facile, travail léger seulement.`)
     } else {
       out.capped = true
       out.reasons.push(st.status === 'pain'
@@ -116,10 +122,38 @@ const realisedClimbs = (input: EngineInput) =>
 
 const isLimit = isLimitClimb
 
+/**
+ * Before this version the level went up by itself (3 sends of the next level in 60 days) without
+ * being saved. Until the user sets a level, that earned level is kept: only climbs from before
+ * the change count, so the old automatic rise never comes back.
+ */
+export const LEVEL_RATCHET_REMOVED_AT = '2026-12-10T12:44:00.000Z'
+
+function legacyLevelIndex(input: EngineInput, idx: number): number {
+  // (only an app running this version, now after the change, has legacy history)
+  if (input.profile.levelSetAt || input.now.toISOString() < LEVEL_RATCHET_REMOVED_AT) return idx
+  const scale = scaleById(input.profile.gradeScale)
+  const sentByLevel = new Map<number, number>()
+  for (const s of realisedClimbs(input)) {
+    if (s.date >= LEVEL_RATCHET_REMOVED_AT || hoursBetween(s.date, LEVEL_RATCHET_REMOVED_AT) > 60 * 24 || (s.climbing?.scale ?? scale.id) !== scale.id) continue
+    for (const b of s.climbing?.blocs ?? []) {
+      if (!b.sent) continue
+      const i = levelIndex(scale, b.level)
+      sentByLevel.set(i, (sentByLevel.get(i) ?? 0) + 1)
+    }
+  }
+  while ((sentByLevel.get(idx + 1) ?? 0) >= 3) idx++
+  return idx
+}
+
+const levelIdx = (input: EngineInput) => {
+  const scale = scaleById(input.profile.gradeScale)
+  return legacyLevelIndex(input, Math.max(0, levelIndex(scale, input.profile.currentLevel)))
+}
+
 /** Level the guided sessions aim at: the profile level, changed only by the user (one-tap validation). */
 export function effectiveLevel(input: EngineInput): GradeLevel {
-  const scale = scaleById(input.profile.gradeScale)
-  return levelAt(scale, Math.max(0, levelIndex(scale, input.profile.currentLevel)))
+  return levelAt(scaleById(input.profile.gradeScale), levelIdx(input))
 }
 
 export const LEVEL_UP_SENDS = 5
@@ -141,7 +175,7 @@ function climbsSinceLevel(input: EngineInput) {
  */
 export function levelUpSuggestion(input: EngineInput): GradeLevel | undefined {
   const scale = scaleById(input.profile.gradeScale)
-  const idx = Math.max(0, levelIndex(scale, input.profile.currentLevel))
+  const idx = levelIdx(input)
   if (idx >= scale.levels.length - 1) return undefined
   let sends = 0
   let sessions = 0
@@ -156,7 +190,7 @@ export function levelUpSuggestion(input: EngineInput): GradeLevel | undefined {
 /** Level one step lower when the last 3 guided limit sessions sent nothing at the current level. */
 export function levelDownSuggestion(input: EngineInput): GradeLevel | undefined {
   const scale = scaleById(input.profile.gradeScale)
-  const idx = Math.max(0, levelIndex(scale, input.profile.currentLevel))
+  const idx = levelIdx(input)
   if (idx === 0) return undefined
   const last = climbsSinceLevel(input).filter((s) => isLimit(s) && s.climbing?.blocs?.length).slice(0, 3)
   if (last.length < 3) return undefined
@@ -180,6 +214,11 @@ export function chooseClimbType(input: EngineInput, recovery: RecoveryState[]): 
   // Rolling week in calendar days: a Tuesday limit does not count against the next Tuesday.
   const limitsWeek = climbs.filter((s) => calendarDays(s.date, input.now) < 7 && isLimit(s)).length
 
+  // Red flag on a zone used to climb: no climbing before a medical opinion (shown if forced).
+  const flagged = (['fingers', ...ARM_ZONES] as StructureId[]).find((k) => rec[k].pain?.redFlag)
+  if (flagged) {
+    return { type: 'technique', reasons: [`Signe d’alerte (${STRUCTURE_SHORT[flagged].toLowerCase()}) : pas d’escalade avant un avis médical. Repos aujourd’hui.`] }
+  }
   if (rec.fingers.status === 'pain') {
     return { type: 'technique', reasons: ['Douleur aux doigts signalée : séance technique très facile, ou repos si ça tire.'] }
   }
@@ -188,6 +227,12 @@ export function chooseClimbType(input: EngineInput, recovery: RecoveryState[]): 
   if (rec.fingers.reprise?.stage === 1) return { type: 'technique', reasons: r.reasons }
   const base = pickClimbType(input, rec, climbs, last, hLast, limitsWeek)
   if ((base.type === 'limit' || base.type === 'mixed') && r.noLimit) return { type: 'volume', reasons: r.reasons }
+  // First days back after a break: below the limit, the intensity comes back over 2-3 sessions.
+  const brk = returnFromBreak(input)
+  if (brk && (base.type === 'limit' || base.type === 'mixed')) {
+    const type = brk.sessionsSince === 0 ? 'volume' : 'mixed'
+    return { type, reasons: [...r.reasons, `Reprise après ${brk.days} jours d’arrêt : ${type === 'volume' ? 'volume et styles, pas d’essais au max' : 'quelques essais durs seulement, puis du volume'}. L’intensité revient sur 2–3 séances.`] }
+  }
   return r.reasons.length ? { type: base.type, reasons: [...r.reasons, ...base.reasons] } : base
 }
 
@@ -252,8 +297,12 @@ export function climbGuide(type: ClimbPlanType, input: EngineInput): ClimbGuide 
     `8–10 min : blocs faciles en montant progressivement (${name(lv(-3))} puis ${name(lv(-2))}).`,
   ]
 
+  // On colour scales one step is 2-3 Font grades: limit attempts aim at the current colour, the
+  // next one only for 1-2 tries. On the Font scale, current grade and the one above.
+  const hardTargets = font ? [lv(0), lv(1)] : [lv(0)]
+  const nextTry = font || lv(1).id === lv(0).id ? '' : ` Un ${lv(1).label.toLowerCase()} te tente ? 1–2 essais max.`
   if (type === 'mixed') {
-    const targets = [lv(0), lv(1)]
+    const targets = hardTargets
     const second = font ? [lv(-2), lv(-1)] : [lv(-1)]
     return {
       type,
@@ -265,7 +314,7 @@ export function climbGuide(type: ClimbPlanType, input: EngineInput): ClimbGuide 
         `5 min : 2 blocs ${name(lv(-1))} à réglettes.`,
       ],
       main: [
-        `35–40 min de limite : 3 à 4 blocs ${targets.map(name).join(' ou ')}, repos 3 min entre les essais.`,
+        `35–40 min de limite : 3 à 4 blocs ${targets.map(name).join(' ou ')}, repos 3 min entre les essais.${nextTry}`,
         `Puis 20 min de volume : blocs ${second.map(name).join(' et ')}, 1 à 2 essais chacun, repos 1 min 30.`,
         'L’app passe toute seule au volume après 40 min.',
         'Arrête les essais durs dès que tu rates des mouvements que tu passais avant.',
@@ -282,7 +331,7 @@ export function climbGuide(type: ClimbPlanType, input: EngineInput): ClimbGuide 
     }
   }
   if (type === 'limit') {
-    const targets = [lv(0), lv(1)]
+    const targets = hardTargets
     return {
       type,
       title: PLAN_LABEL.limit,
@@ -293,7 +342,7 @@ export function climbGuide(type: ClimbPlanType, input: EngineInput): ClimbGuide 
         `5 min : 2 blocs ${name(lv(-1))} à réglettes, puis 1–2 mouvements durs sur un ${font ? lv(0).label : lv(0).label.toLowerCase()} (sans forcer).`,
       ],
       main: [
-        `Choisis 3 à 5 blocs ${targets.map(name).join(' ou ')} que tu ne réussis pas du premier coup.`,
+        `Choisis 3 à 5 blocs ${targets.map(name).join(' ou ')} que tu ne réussis pas du premier coup.${nextTry}`,
         'Après chaque essai, appuie sur Raté ou Réussi : le minuteur de 3 min démarre.',
         'Vers 5 essais sans progrès sur un bloc : change de bloc (garde-le en projet).',
         'Arrête quand tu rates des mouvements que tu passais avant : la qualité baisse.',

@@ -32,9 +32,12 @@ describe('finger readiness for max work', () => {
     expect(at(30)).not.toBeNull()
   })
 
-  it('the finger test needs fully fresh fingers and 72 h after limit climbing', () => {
-    const inp = input({ sessions: [limitClimb(1, 50)] })
-    expect(fingerMaxBlocker(inp, recoveryMap(computeRecovery(inp)), 'finger-test')).toMatch(/72 h|frais/)
+  it('the finger test follows the max-hang readiness rule (a Tue + Sat schedule leaves Thursday for it)', () => {
+    const soon = input({ sessions: [limitClimb(1, 30)] })
+    expect(fingerMaxBlocker(soon, recoveryMap(computeRecovery(soon)), 'finger-test')).not.toBeNull()
+    const thursday = input({ sessions: [limitClimb(1, 47)] })
+    const rec = recoveryMap(computeRecovery(thursday))
+    expect(fingerMaxBlocker(thursday, rec, 'finger-test')).toBe(fingerMaxBlocker(thursday, rec, 'max-nohang'))
   })
 
   it('caps intense finger exposures at 4 in 7 days', () => {

@@ -26,11 +26,17 @@ export function weighedToday(wellness: WellnessEntry[], now = new Date()) {
   return weighIns(wellness).find((w) => dayKey(w.date) === today)
 }
 
-/** Mean of the weigh-ins in the 7 days ending at `at` (daily weight varies by ±1 kg). */
+const startOfDay = (d: string | Date) => {
+  const x = new Date(d)
+  return new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime()
+}
+
+/** Mean of the weigh-ins of the 7 calendar days ending on the day of `at` (daily weight varies by ±1 kg). */
 export function average7(list: WeighIn[], at: Date): number | undefined {
   const xs = list.filter((w) => {
-    const t = new Date(w.date).getTime()
-    return t <= at.getTime() + DAY / 2 && t > at.getTime() - 7 * DAY
+    // Calendar days between local midnights (rounding absorbs daylight saving changes).
+    const d = Math.round((startOfDay(at) - startOfDay(w.date)) / DAY)
+    return d >= 0 && d <= 6
   })
   if (!xs.length) return undefined
   return Math.round((xs.reduce((s, w) => s + w.kg, 0) / xs.length) * 10) / 10

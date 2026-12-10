@@ -46,7 +46,9 @@ it('6-week simulation stays balanced and safe', () => {
   })
   const count = (f: string) => foci.filter((x) => x === f).length
   expect(count('climbing')).toBe(12)
-  expect(count('power')).toBeGreaterThanOrEqual(1)
+  // Thursday is the only heavy slot here and this user skips the pre-climb finger block: finger
+  // strength (max hangs) keeps that slot every week rather than power (weekly finger target).
+  expect(count('maxStrength') + count('power')).toBeGreaterThanOrEqual(5)
   expect(count('maxStrength')).toBeGreaterThanOrEqual(4)
   expect(count('rest')).toBeGreaterThanOrEqual(6)
   expect(count('lightFingers')).toBeLessThanOrEqual(6 * DEFAULT_PROFILE.lightFingersPerWeek)

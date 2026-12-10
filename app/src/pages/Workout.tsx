@@ -15,6 +15,7 @@ import { describeStep, fmtClock, fmtKg, fmtWeight } from '../lib/format'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { useEngineInput } from '../hooks/useEngine'
 import { bestFingerLoad, pullE1RM, sessionGains } from '../engine/gains'
+import { average7, weighIns } from '../lib/weight'
 
 type TimedPhase = { phase: 'ready' | 'hang' | 'between'; rep: number; endAt: number }
 
@@ -32,17 +33,15 @@ export default function Workout() {
     const sets = await db.sets.toArray()
     const lastReading: Record<string, number> = {}
     for (const s of sets) if (s.assistKg != null) lastReading[`${s.exerciseId}|${s.variant ?? ''}`] = s.assistKg
-    // Latest weight: session weigh-in or morning weigh-in, whichever is more recent.
-    const weighed = [
-      ...(await db.sessions.toArray()).filter((s) => s.bodyweightKg != null).map((s) => ({ date: s.date, kg: s.bodyweightKg! })),
-      ...(await db.wellness.toArray()).filter((w) => w.weightKg != null).map((w) => ({ date: w.date, kg: w.weightKg! })),
-    ].sort((a, b) => b.date.localeCompare(a.date))[0]
-    const today = new Date().toDateString()
+    // Weight for the loads: 7-day mean of the morning weigh-ins (daily weight varies by about 1 kg),
+    // else the latest session weigh-in.
+    const mean7 = average7(weighIns(await db.wellness.toArray()), new Date())
+    const lastSession = (await db.sessions.toArray()).filter((s) => s.bodyweightKg != null).sort((a, b) => b.date.localeCompare(a.date))[0]
     return {
       known: new Set(sets.map((s) => s.exerciseId)),
       lastReading,
-      lastWeight: weighed?.kg,
-      weighedToday: weighed && new Date(weighed.date).toDateString() === today ? weighed.kg : undefined,
+      mean7,
+      lastWeight: lastSession?.bodyweightKg,
     }
   })
   const known = history?.known
@@ -75,7 +74,7 @@ export default function Workout() {
 
   // Weigh-in before finger work measured with the scale.
   const fingerScale = profile.equipment.includes('scale') && steps.some((s) => s.kind === 'work' && EXERCISE_BY_ID[s.exerciseId]?.loadable && s.mode === 'time')
-  const bw = aw.bodyweightKg ?? history!.lastWeight ?? profile.bodyweightKg
+  const bw = aw.bodyweightKg ?? history!.mean7 ?? history!.lastWeight ?? profile.bodyweightKg
   const setBw = (v: number) => update((w) => ({ ...w, bodyweightKg: Math.round(v * 10) / 10 }))
 
   if (!started) {
@@ -90,8 +89,8 @@ export default function Workout() {
           <div className="card">
             <div className="small">
               <b>Poids du jour</b> :{' '}
-              {history!.weighedToday != null
-                ? 'pesé ce matin, rien à faire (ajuste si besoin).'
+              {history!.mean7 != null
+                ? 'moyenne de tes pesées du matin sur 7 jours, rien à faire (ajuste si besoin).'
                 : 'monte sur la balance, bras relâchés. Les charges doigts de la séance en dépendent.'}
             </div>
             <div className="stepper">
@@ -100,7 +99,8 @@ export default function Workout() {
               <button onClick={() => setBw(bw + 0.5)}>+</button>
             </div>
             {aw.bodyweightKg == null && <button className="btn-ghost small" style={{ width: '100%' }} onClick={() => setBw(bw)}>✓ C’est mon poids</button>}
-            {Math.abs(bw - profile.bodyweightKg) > 1 && (
+            {/* With morning weigh-ins the profile already follows their 7-day mean: no override from one reading. */}
+            {history!.mean7 == null && Math.abs(bw - profile.bodyweightKg) > 1 && (
               <button className="btn-ghost small" style={{ width: '100%' }} onClick={() => void saveProfile({ ...profile, bodyweightKg: Math.round(bw * 10) / 10 })}>
                 Mettre à jour ton profil ({fmtWeight(profile.bodyweightKg)} → {fmtWeight(bw)}) ?
               </button>
@@ -221,6 +221,9 @@ function Player({
     // Resume a persisted countdown (reload, tab killed by the phone, undo).
     const resume = aw.timer?.idx === aw.idx ? aw.timer : undefined
     if (step.kind === 'rest') {
+      // A set ended early (J'ai lâché, skip, validate) leaves its countdown behind: clear it.
+      setTimed(null)
+      setFillerEnd(null)
       setRestEnd(resume?.restEnd ?? Date.now() + step.sec * 1000)
       const ni = nextWork(aw, aw.idx + 1)
       const upcoming = ni >= 0 ? aw.plan.steps[ni] : null
@@ -408,18 +411,24 @@ function Player({
     if (!undo) return
     announced.current = ''
     const prev = undo.prev
-    update(() => prev)
+    // A work step restarts from a fresh 'ready' countdown: its saved one may have run out meanwhile.
+    update(() => ({ ...prev, timer: prev.plan.steps[prev.idx]?.kind === 'work' ? undefined : prev.timer }))
     setUndo(null)
   }
 
   const togglePause = () => {
+    // Only the countdown of the current step kind is paused.
+    const isRest = step.kind === 'rest'
     if (paused != null) {
-      if (restEnd != null) setRestEnd(Date.now() + paused)
-      if (timed) setTimed({ ...timed, endAt: Date.now() + paused })
-      if (fillerEnd != null) setFillerEnd(Date.now() + paused)
+      if (isRest) {
+        if (restEnd != null) setRestEnd(Date.now() + paused)
+      } else {
+        if (timed) setTimed({ ...timed, endAt: Date.now() + paused })
+        if (fillerEnd != null) setFillerEnd(Date.now() + paused)
+      }
       setPaused(null)
     } else {
-      const end = timed?.endAt ?? fillerEnd ?? restEnd
+      const end = isRest ? restEnd : timed?.endAt ?? fillerEnd
       if (end) setPaused(end - Date.now())
     }
   }
@@ -511,12 +520,17 @@ function Player({
   // "J'ai mal": the zone is recorded, remaining steps loading it are removed.
   const onPain = (pain: PainReport[]) => {
     setPainOpen(false)
-    const zones = pain.map((p) => p.structure)
+    // Up to 2/10 without red flag, light work on the zone stays possible: only 3/10+ or a red flag stops it.
+    const zones = pain.filter((p) => p.level >= 3 || (p.redFlags?.length ?? 0) > 0).map((p) => p.structure)
+    const light = pain.filter((p) => !zones.includes(p.structure)).map((p) => STRUCTURE_SHORT[p.structure].toLowerCase())
     const steps = aw.plan.steps
     const rest = dropZoneSteps(steps, aw.idx, zones)
     const removed = steps.slice(aw.idx).filter((s) => s.kind === 'work').length - rest.filter((s) => s.kind === 'work').length
     const names = zones.map((z) => STRUCTURE_SHORT[z].toLowerCase()).join(', ')
-    const msg = removed ? `Noté. ${removed} série${removed > 1 ? 's' : ''} sur ${names} retirée${removed > 1 ? 's' : ''}.` : `Noté. Rien d’autre ne charge ${names} dans cette séance.`
+    const msg = [
+      zones.length ? (removed ? `Noté. ${removed} série${removed > 1 ? 's' : ''} sur ${names} retirée${removed > 1 ? 's' : ''}.` : `Noté. Rien d’autre ne charge ${names} dans cette séance.`) : 'Noté.',
+      light.length ? `Douleur légère (${light.join(', ')}) : on continue, arrête si ça monte au-dessus de 2/10.` : '',
+    ].filter(Boolean).join(' ')
     setPainMsg(msg)
     say(msg, true)
     update((w) => {

@@ -26,6 +26,10 @@ const NEUTRAL: UserProfile = {
   weightedPullupExperienceKg: 0,
   equipment: ['floor'],
   climbDays: [],
+  // Goals and light finger volume are the owner's choices: neutral values, editable in Settings.
+  mainGoal: 'general',
+  secondaryGoal: 'general',
+  lightFingersPerWeek: 2,
 }
 
 /** First launch: the few numbers the coach needs to propose sensible loads. */

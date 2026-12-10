@@ -1,6 +1,8 @@
 import type { ActivitySession } from '../domain/types'
 import { hoursBetween, type EngineInput } from './context'
-import { estimateAdded1RM, exerciseHistory, sessionFeel } from './progression'
+import { DELOAD_FINGER_FACTOR, estimateAdded1RM, exerciseHistory, sessionFeel } from './progression'
+
+export { DELOAD_FINGER_FACTOR }
 
 /**
  * Deload logic (docs/research.md): every 4-6 weeks, or after a performance drop or signs of
@@ -30,8 +32,6 @@ export const CYCLE_WEEKS = 5
 export const MAX_CYCLE_WEEKS = 6
 export const DELOAD_MIN_GAP_DAYS = 21
 export const BREAK_RESET_DAYS = 10
-/** Finger max loads during a deload week. */
-export const DELOAD_FINGER_FACTOR = 0.9
 export const DELOAD_FINGER_SETS = 3
 
 const WEEK = 7 * 24
@@ -41,9 +41,33 @@ const ACTIVE = (reason: string): Deload => ({ active: true, volumeFactor: 0.6, r
 const isStrength = (s: ActivitySession) => s.type === 'training' && !s.preClimb && (s.focus === 'maxStrength' || s.focus === 'power')
 const addHours = (iso: string, h: number) => new Date(new Date(iso).getTime() + h * 3600_000).toISOString()
 
+/**
+ * Sessions were not flagged before this version. The old rule put a deload in every 5th week
+ * counted from the first strength session: those weeks are rebuilt so that the minimum gap and
+ * the cycle anchor also apply to deloads done with the old version.
+ */
+export const DELOAD_FLAGS_SINCE = '2026-12-10T12:44:00.000Z'
+
+function legacyDeloadStarts(training: ActivitySession[], nowIso: string): string[] {
+  // Only an app running this version (now after the change) has unflagged legacy history.
+  if (nowIso < DELOAD_FLAGS_SINCE) return []
+  const old = training.filter((s) => s.date < DELOAD_FLAGS_SINCE)
+  if (!old.length) return []
+  const first = old[0].date
+  const out: string[] = []
+  for (let k = 0; k < 200; k++) {
+    const start = addHours(first, (CYCLE_WEEKS * k + CYCLE_WEEKS - 1) * WEEK)
+    if (start >= DELOAD_FLAGS_SINCE || start > nowIso) break
+    const end = addHours(start, WEEK)
+    // Only weeks with strength sessions really were deload weeks.
+    if (training.some((s) => s.date >= start && s.date < end)) out.push(start)
+  }
+  return out
+}
+
 /** Start dates of flagged deloads (a flagged session more than 10 days after the previous one). */
-function flaggedDeloadStarts(realised: ActivitySession[]): string[] {
-  const dates = realised.filter((s) => s.deload).map((s) => s.date).sort()
+function flaggedDeloadStarts(realised: ActivitySession[], training: ActivitySession[], nowIso: string): string[] {
+  const dates = [...realised.filter((s) => s.deload).map((s) => s.date), ...legacyDeloadStarts(training, nowIso)].sort()
   return dates.filter((d, i) => i === 0 || hoursBetween(dates[i - 1], d) > BREAK_RESET_DAYS * 24)
 }
 
@@ -105,7 +129,7 @@ export function deloadStatus(input: EngineInput): Deload {
   if (hoursBetween(training[training.length - 1].date, input.now) >= BREAK_RESET_DAYS * 24) return INACTIVE
 
   // 1. A deload already in progress lasts one week.
-  const flagged = flaggedDeloadStarts(realised)
+  const flagged = flaggedDeloadStarts(realised, training, input.now.toISOString())
   const lastStart = flagged[flagged.length - 1]
   if (lastStart && hoursBetween(lastStart, input.now) < WEEK) {
     const day = Math.floor(hoursBetween(lastStart, input.now) / 24) + 1

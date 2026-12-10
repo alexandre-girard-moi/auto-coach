@@ -5,6 +5,8 @@ import { chooseClimbType } from './climbing'
 import { FOCUS_LABEL, generatePlan, generatePreClimb } from './generator'
 import { fingerMaxBlocker, fingerMaxSessions } from './fingers'
 import { effectiveMaxPullups } from './progression'
+import { deloadStatus } from './periodization'
+import { returnFromBreak } from './breaks'
 import { sessionLoad } from './load'
 import { computeRecovery, recoveryMap } from './recovery'
 
@@ -75,6 +77,22 @@ export function withClimbDays(input: EngineInput): EngineInput {
   return extra.length ? { ...input, planned: [...input.planned, ...extra] } : input
 }
 
+/** Sessions of the current calendar week (Monday to now). */
+const inCalendarWeek = (input: EngineInput) => {
+  const d = new Date(input.now)
+  const start = new Date(d.getFullYear(), d.getMonth(), d.getDate() - ((d.getDay() + 6) % 7))
+  return (s: ActivitySession) => !s.planned && new Date(s.date) >= start && new Date(s.date) <= input.now
+}
+
+/**
+ * Weekly finger strength target: 2 sessions (Devise 2022, Hermans 2022), 1 in a deload week,
+ * none without a Penta or under 18.
+ */
+export function weekFingerTarget(input: EngineInput): number {
+  if (input.profile.under18 || !input.profile.equipment.includes('penta')) return 0
+  return deloadStatus(input).active ? 1 : 2
+}
+
 /** Strength sessions proper (the short pre-climb finger block does not count as one). */
 const isPrep = (s: ActivitySession) => s.type === 'training' && !s.preClimb
 
@@ -94,6 +112,8 @@ export function recommend(rawInput: EngineInput, forcedFocus?: Focus, opts: Reco
   const realisedToday = input.sessions.filter((s) => !s.planned && dayKey(s.date) === today)
   const climbedToday = realisedToday.some((s) => s.type === 'climbing')
   const trainedToday = realisedToday.some((s) => isPrep(s) && s.focus !== 'activeRecovery')
+  // Any session done today, light finger work included (not counted in the weekly targets).
+  const sessionToday = trainedToday || realisedToday.some((s) => s.type === 'fingersLight' || s.focus === 'lightFingers')
   const climbPlannedToday = input.planned.some((p) => p.date === today) && !climbedToday && !opts.noClimbToday
   const climbPlannedTomorrow = input.planned.some((p) => p.date === tomorrow)
 
@@ -117,7 +137,8 @@ export function recommend(rawInput: EngineInput, forcedFocus?: Focus, opts: Reco
           : `Douleur signalée (${zone}, ${r.pain.level}/10) : la zone n’est pas chargée.${r.pain.days >= 14 ? ' Douleur depuis 2 semaines : fais-la évaluer.' : ' Si elle persiste, consulte un professionnel de santé.'}`,
       )
     } else if (r.reprise) {
-      warnings.push(`Reprise ${zone} — jour ${r.reprise.day}/${r.reprise.totalDays} : ${r.reprise.stage === 1 ? 'travail léger seulement' : 'charges progressives'}.`)
+      const light = r.structure === 'fingers' ? 'travail léger des doigts seulement (tirage sur barre possible)' : 'travail léger seulement'
+      warnings.push(`Reprise ${zone} — jour ${r.reprise.day}/${r.reprise.totalDays} : ${r.reprise.stage === 1 ? light : 'charges progressives'}.`)
     }
   }
   // Soft load warning (ACWR is disputed: warning only, never a hard gate).
@@ -139,18 +160,37 @@ export function recommend(rawInput: EngineInput, forcedFocus?: Focus, opts: Reco
   const push = (focus: Focus, score: number, reasons: string[], blocked?: string) => c.push({ focus, score, reasons, blocked })
 
   // Climbing day
+  // Red flag on a climbing zone, or finger pain >= 4/10: no climbing, even on a planned day.
+  const climbZones: StructureId[] = ['fingers', 'forearms', 'elbowFlexors', 'shoulders']
+  const flaggedZone = climbZones.find((k) => rec[k].pain?.redFlag)
+  const climbBlocked = flaggedZone
+    ? `signe d’alerte (${STRUCTURE_SHORT[flaggedZone].toLowerCase()}) : avis médical avant de grimper`
+    : rec.fingers.status === 'pain' && (rec.fingers.pain?.level ?? 0) >= 4
+      ? 'douleur aux doigts : pas d’escalade aujourd’hui'
+      : undefined
   if (climbPlannedToday) {
     const r: string[] = ['Tu as prévu de grimper aujourd’hui : c’est l’activité prioritaire.']
-    if (rec.fingers.status !== 'available') {
+    if (rec.fingers.status === 'pain') {
+      r.push('Douleur aux doigts signalée : technique très facile seulement, arrête si ça tire.')
+    } else if (rec.fingers.status !== 'available') {
       r.push(`Attention, tes doigts ne sont pas totalement récupérés (${recoverySummary([rec.fingers])}) : privilégie une séance plus technique ou volume modéré.`)
     }
     if (rec.pulling.status !== 'available') r.push('Le tirage est encore un peu fatigué : limite les mouvements très physiques.')
-    push('climbing', 1000, r)
+    push('climbing', 1000, r, climbBlocked)
   }
 
   // Climbing proposed by the coach (no day planned): weekly target not reached, last climb
   // at least 48 h ago, fingers and general fatigue recovered enough.
-  const autoClimb = (input.profile.climbScheduling ?? 'auto') === 'auto' && !(input.profile.climbDays ?? []).length
+  const climbDays = input.profile.climbDays ?? []
+  // A usual climbing day of the last 6 days without any climbing (e.g. "pas de salle"): the coach
+  // may propose a make-up session, unless a climbing day is tomorrow.
+  const missedClimbDay = [1, 2, 3, 4, 5, 6].some((d) => {
+    const day = new Date(input.now.getTime() - d * DAY)
+    return climbDays.includes(day.getDay()) && !week.some((s) => s.type === 'climbing' && dayKey(s.date) === dayKey(day))
+  })
+  const autoClimb =
+    (input.profile.climbScheduling ?? 'auto') === 'auto' &&
+    (!climbDays.length || (missedClimbDay && !climbPlannedTomorrow))
   const daysClimb = daysSince(input, (_f, t) => t === 'climbing')
   if (autoClimb && !climbPlannedToday && !climbedToday && !opts.noClimbToday && input.profile.weeklyClimbing > 0) {
     const climbDeficit = input.profile.weeklyClimbing - climbWeek
@@ -158,11 +198,12 @@ export function recommend(rawInput: EngineInput, forcedFocus?: Focus, opts: Reco
       `Grimpe aujourd’hui si tu peux aller à la salle : ${climbWeek}/${input.profile.weeklyClimbing} séance(s) cette semaine${daysClimb === Infinity ? '' : `, dernière ${fmtDays(daysClimb)}`}.`,
     ]
     let blocked: string | undefined
-    if (climbDeficit <= 0) blocked = 'objectif de grimpe de la semaine atteint'
+    if (climbBlocked) blocked = climbBlocked
+    else if (climbDeficit <= 0) blocked = 'objectif de grimpe de la semaine atteint'
     else if (daysClimb < 2) blocked = 'grimpe il y a moins de 48 h'
     else if (!['available', 'partial'].includes(recClimb.fingers.status)) blocked = 'doigts pas assez récupérés pour grimper'
     else if (exhausted) blocked = 'fatigue générale élevée'
-    else if (trainedToday) blocked = 'séance de prépa déjà faite aujourd’hui'
+    else if (sessionToday) blocked = 'séance de prépa déjà faite aujourd’hui'
     else if (daysSince(input, (f, _t, s) => (f === 'maxStrength' || f === 'power') && !s.preClimb) < 1.25) blocked = 'séance de force hier : tu grimperas mieux après un jour de récupération'
     // Grimper is the priority activity for bouldering performance (Saeterbakken 2024).
     // 3 days or more since the last climb: climbing goes ahead of strength work.
@@ -175,6 +216,10 @@ export function recommend(rawInput: EngineInput, forcedFocus?: Focus, opts: Reco
   const daysPower = daysSince(input, (f) => f === 'power')
   const daysComp = daysSince(input, (f) => f === 'complementary')
   const deficit = trainingTarget(input, climbWeek) - trainingWeek
+  // Weekly finger strength target (2, 1 in a deload week): finger work this calendar week.
+  const fingerTarget = weekFingerTarget(input)
+  const fingerDone = fingerMaxSessions(input).filter(inCalendarWeek(input)).length
+  const fingersReady = fingerMaxBlocker(input, rec) === null
 
   // Max strength
   {
@@ -182,16 +227,27 @@ export function recommend(rawInput: EngineInput, forcedFocus?: Focus, opts: Reco
     let s = input.profile.mainGoal === 'maxStrength' ? 60 : 40
     s += Math.max(0, deficit) * 12
     s += Math.min(daysMax === Infinity ? 7 : daysMax, 7) * 4
+    // Weekly target reached: no more heavy sessions unless finger work is still missing.
+    const fingersMissing = fingersReady && fingerDone < fingerTarget
+    if (fingersMissing) {
+      s += 20
+      r.push(`Doigts en force : ${fingerDone}/${fingerTarget} séance(s) cette semaine.`)
+    }
     let blocked: string | undefined
+    if (deficit <= 0 && !fingersMissing) blocked = 'objectif de prépa de la semaine atteint'
     if (!pullUsable && fingerMaxBlocker(input, rec) !== null) {
       blocked = 'tirage et doigts pas encore récupérés'
     }
     // Never two heavy days in a row (pulling and fingers need ~48 h).
     if (daysSince(input, (f, _t, x) => (f === 'maxStrength' || f === 'power') && !x.preClimb) < 1.25) blocked = 'séance de force hier : récupère un jour'
     if (exhausted) blocked = 'fatigue générale élevée'
-    if (climbedToday || trainedToday) blocked = 'tu as déjà fait une séance exigeante aujourd’hui'
+    if (climbedToday || sessionToday) blocked = 'tu as déjà fait une séance exigeante aujourd’hui'
     if (climbPlannedTomorrow) blocked = 'tu grimpes demain : une séance lourde aujourd’hui t’arriverait fatigué au mur'
-    r.unshift(`Ta priorité est la force maximale ; dernière séance de force ${fmtDays(daysMax)}.`)
+    r.unshift(
+      input.profile.mainGoal === 'maxStrength'
+        ? `Ta priorité est la force maximale ; dernière séance de force ${fmtDays(daysMax)}.`
+        : `Dernière séance de force ${fmtDays(daysMax)}.`,
+    )
     if (pullUsable && !blocked) r.push('Ton tirage est récupéré.')
     push('maxStrength', s, r, blocked)
   }
@@ -210,10 +266,17 @@ export function recommend(rawInput: EngineInput, forcedFocus?: Focus, opts: Reco
       r.push(`${maxSincePower} séances de force depuis la dernière séance de puissance : on alterne pour transformer la force en explosivité.`)
     } else if (daysMax > 7) s -= 25
     if (daysPower < daysMax) s -= 30
+    // No finger strength at all yet this week and fingers ready: the strength session goes first.
+    if (fingersReady && fingerTarget > 0 && fingerDone === 0) s -= 30
     let blocked: string | undefined
+    if (deficit <= 0) blocked = 'objectif de prépa de la semaine atteint'
     if (!pullUsable || rec.shoulders.status !== 'available') blocked = 'tirage ou épaules pas assez frais pour de l’explosif'
+    if ((['pulling', 'elbowFlexors', 'shoulders'] as StructureId[]).some((k) => rec[k].reprise)) blocked = 'reprise après douleur en cours : pas d’explosif'
+    if (rec.fingers.reprise?.stage === 1) blocked = 'reprise doigts : pas d’explosif'
+    if (returnFromBreak(input)) blocked = 'reprise après une coupure : la force d’abord'
     if (sys.status !== 'available') blocked = 'il faut être bien reposé pour la puissance'
-    if (climbedToday || trainedToday) blocked = 'déjà une séance exigeante aujourd’hui'
+    if (daysSince(input, (f, _t, x) => (f === 'maxStrength' || f === 'power') && !x.preClimb) < 1.25) blocked = 'séance de force hier : récupère un jour'
+    if (climbedToday || sessionToday) blocked = 'déjà une séance exigeante aujourd’hui'
     if (climbPlannedTomorrow) blocked = 'tu grimpes demain'
     if (effectiveMaxPullups(input) < 12) blocked = 'moins de 12 tractions strictes : la force de base d’abord'
     push('power', s, r, blocked)
@@ -223,6 +286,8 @@ export function recommend(rawInput: EngineInput, forcedFocus?: Focus, opts: Reco
   {
     const r: string[] = []
     let s = 30 + Math.min(daysComp === Infinity ? 7 : daysComp, 7) * 3
+    // "General" goal (default for new users): balanced strengthening counts as much as max strength.
+    if (input.profile.mainGoal === 'general') s += 15
     s += Math.max(0, deficit) * 8
     const fingersBusy = rec.fingers.status !== 'available' || rec.pulling.status !== 'available'
     if (fingersBusy) {
@@ -233,7 +298,7 @@ export function recommend(rawInput: EngineInput, forcedFocus?: Focus, opts: Reco
     let blocked: string | undefined
     if (free.length < 2) blocked = 'gainage/épaules/poussée encore fatigués'
     if (exhausted) blocked = 'fatigue générale élevée'
-    if (trainedToday) blocked = 'déjà une séance de préparation aujourd’hui'
+    if (sessionToday) blocked = 'déjà une séance de préparation aujourd’hui'
     if (climbedToday) s -= 15
     // Weekly goal reached: complementary work stays possible but rest gets priority.
     if (deficit <= 0) s -= 20
@@ -261,7 +326,7 @@ export function recommend(rawInput: EngineInput, forcedFocus?: Focus, opts: Reco
       s += 50
       r.push('Ta fatigue générale est élevée : on récupère.')
     }
-    if (trainedToday || climbedToday) {
+    if (sessionToday || climbedToday) {
       s += 40
       r.push('Ta séance du jour est faite. Un peu de mobilité suffit.')
     }
@@ -303,14 +368,15 @@ export function recommend(rawInput: EngineInput, forcedFocus?: Focus, opts: Reco
 
   // Build plan and fall back if impossible.
   let planRes = generatePlan(best.focus, input, recovery)
-  const explanation = [...best.reasons]
+  let explanation = [...best.reasons]
   if (!planRes.plan && !['rest', 'climbing'].includes(best.focus)) {
     explanation.push(planRes.reason ?? 'Séance impossible aujourd’hui.')
     if (!forcedFocus) {
       const next = ranked.find((x) => x.focus !== best!.focus && (x.focus === 'rest' || x.focus === 'climbing' || generatePlan(x.focus, input, recovery).plan))
       if (next) {
         best = next
-        explanation.push(...next.reasons)
+        // The first choice's own reasons no longer apply: one line on why it was impossible.
+        explanation = [planRes.reason ?? 'Séance impossible aujourd’hui.', ...next.reasons]
         planRes = generatePlan(next.focus, input, recovery)
       }
     }
@@ -350,17 +416,14 @@ export function recommend(rawInput: EngineInput, forcedFocus?: Focus, opts: Reco
 
 /** Calendar-week progress (Monday to now) against the weekly targets, for the Today gauge. */
 export function weekProgress(input: EngineInput) {
-  const d = new Date(input.now)
-  const start = new Date(d.getFullYear(), d.getMonth(), d.getDate() - ((d.getDay() + 6) % 7))
-  const inWeek = (s: ActivitySession) => !s.planned && new Date(s.date) >= start && new Date(s.date) <= input.now
+  const inWeek = inCalendarWeek(input)
   const climb = input.sessions.filter((s) => inWeek(s) && s.type === 'climbing').length
   const prep = input.sessions.filter((s) => inWeek(s) && isPrep(s) && TRAINING_FOCUS.includes(s.focus as Focus)).length
   const fingers = fingerMaxSessions(input).filter(inWeek).length
   return {
     prep: { done: prep, target: trainingTarget(input, climb) },
     climb: { done: climb, target: input.profile.weeklyClimbing },
-    // The finger strength studies used 2 sessions a week (Devise 2022, Hermans 2022).
-    fingers: { done: fingers, target: input.profile.under18 || !input.profile.equipment.includes('penta') ? 0 : 2 },
+    fingers: { done: fingers, target: weekFingerTarget(input) },
   }
 }
 

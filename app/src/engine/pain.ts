@@ -7,11 +7,15 @@ import { hoursBetween, type EngineInput } from './context'
  * An episode starts with the first pain report after the last resolution and ends when the user
  * marks it resolved (or reports level 0). "Still there" re-reports never move the onset, so the
  * real duration is kept. A red flag (snap, swelling, bowstringing, tingling, night pain, or a
- * level >= 6) keeps the zone blocked until the user confirms a medical opinion.
+ * level >= 6) keeps the zone blocked until the user confirms a medical opinion: the episode cannot
+ * be resolved before that. After the opinion, repeating the same (or a lower) level does not
+ * raise the flag again; an explicit sign or a higher level does.
  *
  * After resolution, a return period of 14 days (21 if the peak was >= 5/10 or the episode lasted
- * more than 7 days) applies: first half light work only, second half progressive loading.
- * A "slight discomfort" next-morning check restarts the return; "pain" reopens the episode.
+ * more than 7 days, 42 after an explicit red flag such as a snap) applies: first half light work
+ * only, second half progressive loading.
+ * A "slight discomfort" next-morning check restarts the return; pain reported while the return is
+ * still running reopens the same episode (same onset and peak), it does not start a milder one.
  * These rules are prudent coaching choices (graded loading after pulley strain, Schöffl et al.),
  * not values from a trial.
  */
@@ -24,11 +28,17 @@ export interface PainEpisode {
   peak: number
   note?: string
   redFlag: boolean
+  /** An explicit red flag (snap, swelling...) was reported at some point; never cleared. */
+  hadRedFlag: boolean
+  /** Level at the time of the medical clearance: the same level does not re-flag. */
+  clearedLevel?: number
   resolvedAt?: string
 }
 
 export const RETURN_DAYS = 14
 export const RETURN_DAYS_LONG = 21
+/** Return after an explicit red flag (suspected pulley rupture...), once medically cleared. */
+export const RETURN_DAYS_RED_FLAG = 42
 export const ONGOING_PAIN_DAYS = 14
 
 type Ev =
@@ -63,25 +73,39 @@ export function painEpisodes(input: EngineInput): Map<StructureId, PainEpisode[]
     return e && !e.resolvedAt ? e : undefined
   }
   for (const ev of events(input)) {
-    const cur = open(ev.structure)
+    let cur = open(ev.structure)
     if (ev.kind === 'clear') {
-      if (cur) cur.redFlag = false
+      if (cur) {
+        cur.redFlag = false
+        cur.clearedLevel = cur.level
+      }
       continue
     }
     if (ev.kind === 'resolve' || ev.level <= 0) {
-      if (cur) cur.resolvedAt = ev.date
+      // A red flag needs a medical opinion first: "no more pain" does not close it.
+      if (cur && !cur.redFlag) cur.resolvedAt = ev.date
       continue
     }
-    const flag = ev.flags > 0 || ev.level >= 6
+    if (!cur) {
+      // Pain again while the return of the last episode is still running: same episode.
+      const list = map.get(ev.structure)
+      const prev = list?.[list.length - 1]
+      if (prev?.resolvedAt && hoursBetween(prev.resolvedAt, ev.date) < returnDays(prev) * 24) {
+        prev.resolvedAt = undefined
+        cur = prev
+      }
+    }
+    const flag = ev.flags > 0 || (ev.level >= 6 && (cur?.clearedLevel === undefined || ev.level > cur.clearedLevel))
     if (cur) {
       cur.last = ev.date
       cur.level = ev.level
       cur.peak = Math.max(cur.peak, ev.level)
       cur.note = ev.note ?? cur.note
       cur.redFlag = cur.redFlag || flag
+      cur.hadRedFlag = cur.hadRedFlag || ev.flags > 0
     } else {
       const list = map.get(ev.structure) ?? []
-      list.push({ structure: ev.structure, onset: ev.date, last: ev.date, level: ev.level, peak: ev.level, note: ev.note, redFlag: flag })
+      list.push({ structure: ev.structure, onset: ev.date, last: ev.date, level: ev.level, peak: ev.level, note: ev.note, redFlag: flag, hadRedFlag: ev.flags > 0 })
       map.set(ev.structure, list)
     }
   }
@@ -122,12 +146,18 @@ function checksAfter(input: EngineInput, structure: StructureId, after: string) 
     .map((w) => ({ date: w.date, answer: w.painCheck!.answer }))
 }
 
+/** Length of the return after a resolved episode (days). */
+export function returnDays(e: PainEpisode): number {
+  if (e.hadRedFlag) return RETURN_DAYS_RED_FLAG
+  const durationDays = hoursBetween(e.onset, e.resolvedAt ?? e.last) / 24
+  return e.peak >= 5 || durationDays > 7 ? RETURN_DAYS_LONG : RETURN_DAYS
+}
+
 /** Return-to-training state of a structure, undefined when no return is in progress. */
 export function repriseFor(input: EngineInput, structure: StructureId, episodes = painEpisodes(input)): Reprise | undefined {
   const e = lastResolved(input, structure, episodes)
   if (!e) return undefined
-  const durationDays = hoursBetween(e.onset, e.resolvedAt!) / 24
-  const totalDays = e.peak >= 5 || durationDays > 7 ? RETURN_DAYS_LONG : RETURN_DAYS
+  const totalDays = returnDays(e)
   const checks = checksAfter(input, structure, e.resolvedAt!)
   // A "slight discomfort" morning check sends the return back to its start.
   let start = e.resolvedAt!

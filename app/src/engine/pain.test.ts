@@ -141,15 +141,22 @@ describe('finger return after pain', () => {
     const i2 = at(input({ sessions, sets, wellness: w }), 12 * D)
     expect(chooseClimbType(i2, computeRecovery(i2)).type).not.toBe('limit')
     const ok = [...w, { date: new Date(NOW.getTime() + 11.5 * D * 3600_000).toISOString(), pain: [], painCheck: { structure: 'fingers' as const, answer: 'none' as const } }]
-    const i3 = at(input({ sessions, sets, wellness: ok }), 12 * D)
+    // Easy climbs during the return (otherwise the 55 days without training count as a break).
+    const easy = [3, 6, 9].map((d, k): ActivitySession => ({ id: 100 + k, date: new Date(NOW.getTime() + d * D * 3600_000).toISOString(), type: 'climbing', focus: 'climbing', durationMin: 60, rpe: 4, pain: [], climbing: { sessionType: 'technique', plan: 'technique', fingerFeel: 1, forearmFatigue: 2, warmupIncluded: true } }))
+    const i3 = at(input({ sessions: [...sessions, ...easy], sets, wellness: ok }), 12 * D)
     expect(chooseClimbType(i3, computeRecovery(i3)).type).toBe('limit')
     expect(climbGuide('volume', i2).cautions?.[0]).toMatch(/Reprise doigts/)
   })
 })
 
 describe('arm and shoulder pain on climbing days', () => {
-  it('elbow pain <= 3: volume one level lower with a cue, no limit, no pre-climb', () => {
+  it('elbow pain 3/10: technique (same threshold as the "zone not loaded" warning)', () => {
     const i = input({ wellness: [{ date: ago(D), pain: [{ structure: 'elbowFlexors', level: 3 }] }] })
+    expect(chooseClimbType(i, computeRecovery(i)).type).toBe('technique')
+  })
+
+  it('elbow pain <= 2: volume one level lower with a cue, no limit, no pre-climb', () => {
+    const i = input({ wellness: [{ date: ago(D), pain: [{ structure: 'elbowFlexors', level: 2 }] }] })
     const c = chooseClimbType(i, computeRecovery(i))
     expect(c.type).toBe('volume')
     expect(climbGuide('volume', i).cautions).toContain('Coude : pas de blocages bras fléchis ni de jetés.')

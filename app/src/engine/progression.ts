@@ -1,6 +1,15 @@
 import type { Exercise, ExerciseSet, StructureId } from '../domain/types'
 import { clamp, hoursBetween, roundTo, type EngineInput } from './context'
+import { BREAK_DAYS } from './breaks'
 import { activePain, lastResolved, repriseFor } from './pain'
+
+/** Finger max loads during a deload week (re-exported by periodization.ts). */
+export const DELOAD_FINGER_FACTOR = 0.9
+/** Loads restart at 90 % after a break of BREAK_DAYS or more on the exercise. */
+export const BREAK_LOAD_FACTOR = 0.9
+
+/** Sessions done during a deload week: lighter on purpose, never a baseline for progression. */
+const isDeloadPerf = (input: EngineInput, h: SessionPerf) => !!input.sessions.find((s) => s.id === h.sessionId)?.deload
 
 export interface Suggestion {
   target: number // reps or seconds per set (per repeat for timed repeats)
@@ -8,6 +17,8 @@ export interface Suggestion {
   loadByVariant?: Record<string, number>
   level?: number
   note?: string
+  /** Loads already account for a return after pain (no extra −20 % in the generator). */
+  reprise?: boolean
 }
 
 export interface SessionPerf {
@@ -66,8 +77,18 @@ export const MINOR_BLOCKED = ['max-nohang', 'repeater-nohang', 'finger-test', 'w
  * pull-up exercise show it (reps done + ~3 in reserve).
  */
 export function effectiveMaxPullups(input: EngineInput): number {
-  const strict = exerciseHistory(input, 'pullup-base').flatMap((h) => h.sets.filter((s) => s.level === 2).map((s) => (s.reps ?? 0) + 3))
-  return Math.max(input.profile.maxPullups, ...strict)
+  const hist = exerciseHistory(input, 'pullup-base')
+  const strict = hist.flatMap((h) => h.sets.filter((s) => s.level === 2).map((s) => (s.reps ?? 0) + 3))
+  // 3+ strict sets at the top of the range (8) without "too hard": the max is at least 12.
+  // Without it, users with no weights (and minors) stayed on 4 x 8 forever.
+  const base = input.exercises.find((e) => e.id === 'pullup-base')
+  const solid =
+    !!base &&
+    hist.some((h) => {
+      const st = h.sets.filter((s) => s.level === 2)
+      return st.length >= 3 && st.every((s) => (s.reps ?? 0) >= base.targetMax) && sessionFeel(h) !== 'hard'
+    })
+  return Math.max(input.profile.maxPullups, ...strict, solid ? 12 : 0)
 }
 
 export function suggest(ex: Exercise, input: EngineInput): Suggestion {
@@ -106,7 +127,21 @@ export function suggest(ex: Exercise, input: EngineInput): Suggestion {
         : 'Protocole de référence. Pas d’augmentation automatique : effort ≤ 4/10.',
     }
   }
+  if (ex.id === 'pullup-base') return suggestPullupBase(ex, input, hist, pain)
   return suggestBodyweight(ex, hist, pain)
+}
+
+/** Base pull-ups: the band-assisted level is skipped when no band is ticked. */
+function suggestPullupBase(ex: Exercise, input: EngineInput, hist: SessionPerf[], pain: boolean): Suggestion {
+  const s = suggestBodyweight(ex, hist, pain)
+  if (s.level === ex.levels!.length - 1 && s.note === 'Niveau max atteint : bravo.') {
+    return { ...s, note: 'Séries de 8 strictes réussies : la suite passe aux tractions lestées (ou archer sans lest).' }
+  }
+  if (s.level !== 1 || input.profile.equipment.includes('band')) return s
+  const prev = hist[0]?.sets.find((x) => x.level != null)?.level
+  if (prev === 2) return { ...s, level: 0, target: clamp(ex.targetMin + 1, ex.targetMin, ex.targetMax), note: `Trop dur la dernière fois : version plus facile (${ex.levels![0]}).` }
+  if (prev === 0) return { ...s, level: 2, target: ex.targetMin, note: `Niveau suivant : ${ex.levels![2]}.` }
+  return { ...s, level: 0 }
 }
 
 /** Session feel: any "hard" wins, then "easy" if all easy, else ok. */
@@ -152,6 +187,8 @@ function suggestBodyweight(ex: Exercise, hist: SessionPerf[], pain: boolean): Su
   return { target: clamp(minV + inc, ex.targetMin, ex.targetMax), level, note: feel === 'easy' ? 'Trop facile la dernière fois : on monte plus vite.' : undefined }
 }
 
+const PULL_ZONES: StructureId[] = ['pulling', 'elbowFlexors', 'shoulders']
+
 function suggestWeightedPullup(ex: Exercise, input: EngineInput, hist: SessionPerf[], pain: boolean): Suggestion {
   const inc = input.rules.pullupIncrementKg
   const last = hist[0]
@@ -173,6 +210,35 @@ function suggestWeightedPullup(ex: Exercise, input: EngineInput, hist: SessionPe
   const failed = reps.some((r) => r < ex.targetMin) || minRir <= 0
 
   if (pain) return { target: ex.targetMin, loadKg: L, note: 'Douleur signalée : charge maintenue, aucune augmentation.' }
+
+  // Return after pain on the pulling chain: from the load used before the pain, 80 % then +5 %
+  // per clean session, never above it (the generator does not cut it again).
+  for (const z of PULL_ZONES) {
+    const e = lastResolved(input, z)
+    if (!e || !repriseFor(input, z)) continue
+    const before = hist.find((h) => h.date < e.onset)
+    const preL = before ? mode(before.sets.map((s) => s.loadKg ?? 0)) ?? 0 : L
+    const clean = hist.filter(
+      (h) => h.date > e.resolvedAt! && sessionFeel(h) !== 'hard' && h.sets.every((s) => (s.reps ?? 0) >= ex.targetMin && (s.rir ?? 1) > 0),
+    ).length
+    const f = Math.min(1, 0.8 * 1.05 ** clean)
+    const load = Math.max(0, roundTo(preL * f, 1.25))
+    return { target: ex.targetMin, loadKg: load, reprise: true, note: `Reprise : ${Math.round(f * 100)} % de ta charge d’avant la douleur (${preL} kg), +5 % par séance propre.` }
+  }
+  // Pain resolved (or a break) since the last session: restart a little lower, no increase.
+  const resolvedSince = [...PULL_ZONES, 'fingers' as StructureId].some((z) => {
+    const e = lastResolved(input, z)
+    return !!e?.resolvedAt && e.resolvedAt > last.date
+  })
+  const daysOff = hoursBetween(last.date, input.now) / 24
+  if (resolvedSince || daysOff >= BREAK_DAYS) {
+    const nl = Math.max(0, roundTo(L * BREAK_LOAD_FACTOR, 1.25))
+    return {
+      target: ex.targetMin,
+      loadKg: nl,
+      note: resolvedSince ? `Première séance depuis la fin de la douleur : ${nl} kg (90 %), sans augmentation.` : `Pas de tractions lestées depuis ${Math.floor(daysOff)} jours : on repart à ${nl} kg (90 %).`,
+    }
+  }
   if (sessionFeel(last) === 'hard') return { target: ex.targetMin, loadKg: L, note: `Jugé trop dur la dernière fois : on reste à ${L} kg.` }
 
   if (failed) {
@@ -271,7 +337,9 @@ export function fingerReference(input: EngineInput): Record<string, number> | un
   const ref: Record<string, number> = { ...(test?.byVariant ?? {}) }
   const hang = input.exercises.find((e) => e.id === 'max-nohang')
   const cut = fingerCutoff(input)
-  const since = measuredOnly(exerciseHistory(input, 'max-nohang')).filter((h) => (!test || h.date > test.date) && (!cut || h.date > cut.resolvedAt))
+  const since = measuredOnly(exerciseHistory(input, 'max-nohang')).filter(
+    (h) => (!test || h.date > test.date) && (!cut || h.date > cut.resolvedAt) && !isDeloadPerf(input, h),
+  )
   if (hang) {
     for (const v of new Set(since.flatMap((h) => h.sets.map((s) => s.variant ?? '')))) {
       const clean = since.find((h) => variantSets(h, v).length && hangOutcome(hang, h, v) === 'clean')
@@ -303,13 +371,19 @@ function suggestRepeater(ex: Exercise, input: EngineInput, hist: SessionPerf[], 
   const droppedEarly = !!last && last.sets.some((x) => x.reps != null && x.reps < 8)
   const feel = last ? (droppedEarly ? 'hard' : sessionFeel(last)) : 'ok'
   const pct = feel === 'hard' ? 0.75 : feel === 'easy' ? 0.85 : REPEATER_PCT
+  // "Tested" only when the reference really comes from a test (not from clean max hangs).
+  const test = lastFingerTest(input)
+  const tested = !!test && Object.entries(ref).every(([k, v]) => test.byVariant[k] === v)
   const note =
-    feel === 'hard' ? (droppedEarly ? 'Lâché avant 8 répétitions la dernière fois : 75 % de ta force max.' : 'Trop dur la dernière fois : 75 % de ta force max.') : feel === 'easy' ? 'Trop facile la dernière fois : 85 % de ta force max.' : '80 % de ta force max testée.'
+    feel === 'hard' ? (droppedEarly ? 'Lâché avant 8 répétitions la dernière fois : 75 % de ta force max.' : 'Trop dur la dernière fois : 75 % de ta force max.') : feel === 'easy' ? 'Trop facile la dernière fois : 85 % de ta force max.' : tested ? '80 % de ta force max testée.' : '80 % de ta force max estimée (d’après tes suspensions).'
   return { target: ex.targetMin, loadByVariant: scaled(ref, pct), note }
 }
 
 function suggestMaxNohang(ex: Exercise, input: EngineInput, hist: SessionPerf[], pain: boolean): Suggestion {
-  let measured = hist.filter((h) => h.sets.every((s) => s.loadKg != null))
+  const measuredAll = hist.filter((h) => h.sets.every((s) => s.loadKg != null))
+  // Deload sessions (−10 % on purpose) never become the baseline.
+  let measured = measuredAll.filter((h) => !isDeloadPerf(input, h))
+  const deloadOnly = measuredAll.filter((h) => isDeloadPerf(input, h))
   const cut = fingerCutoff(input)
   if (cut) {
     const rep = repriseFor(input, 'fingers')
@@ -334,6 +408,14 @@ function suggestMaxNohang(ex: Exercise, input: EngineInput, hist: SessionPerf[],
     const loads = scaled(test.byVariant, MAXHANG_PCT)
     if (pain) return { target: ex.targetMin, loadByVariant: measured.length ? lastLoadByVariant(measured) : loads, note: 'Douleur signalée : charge maintenue.' }
     return { target: ex.targetMin, loadByVariant: loads, note: 'Charges recalculées depuis ton test : 85 % de ta force max.' }
+  }
+  if (!measured.length && deloadOnly.length && !cut) {
+    const back = lastLoadByVariant(deloadOnly)
+    return {
+      target: ex.targetMin,
+      loadByVariant: Object.fromEntries(Object.entries(back).map(([k, v]) => [k, roundTo(v / DELOAD_FINGER_FACTOR, 0.5)])),
+      note: 'Après la décharge : retour à ta charge normale.',
+    }
   }
   if (!measured.length) {
     return {
@@ -375,11 +457,21 @@ function suggestMaxNohang(ex: Exercise, input: EngineInput, hist: SessionPerf[],
       const cap = Math.floor(floor * 1.05 * 2) / 2
       if (next > cap) {
         next = Math.max(L, cap)
-        note = 'plafond de +5 % sur 3 semaines atteint : charge maintenue'
+        note = next === L ? 'plafond de +5 % sur 3 semaines atteint : charge maintenue' : `plafond de +5 % sur 3 semaines : +${String(next - L).replace('.', ',')} kg seulement`
       }
     }
     out[v] = next
     notes.push(`${v} : ${note}`)
+  }
+  // Break of BREAK_DAYS or more since the last max hangs: restart at 90 % (not a failure).
+  // (deload sessions count as hangs done here)
+  const daysOff = hoursBetween((measuredAll[0] ?? measured[0]).date, input.now) / 24
+  if (daysOff >= BREAK_DAYS) {
+    return {
+      target: ex.targetMin,
+      loadByVariant: scaled(out, BREAK_LOAD_FACTOR),
+      note: `Pas de suspensions max depuis ${Math.floor(daysOff)} jours : on repart à 90 %, ça remonte vite.`,
+    }
   }
   return { target: ex.targetMin, loadByVariant: out, note: notes.join(' · ') + '.' }
 }

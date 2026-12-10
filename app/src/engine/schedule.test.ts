@@ -96,6 +96,7 @@ function check(days: Day[]) {
     const deload = week.some((d) => d.deload)
     if (!deload) expect(week.some((d) => d.fingerMax || d.preClimb), `week ${w + 1}: ${out[w]}`).toBe(true)
   }
+  if (process.env.SIM_PRINT) console.log(out.join('\n'))
   days.forEach((d, i) => {
     const heavy = ['maxStrength', 'power']
     if (heavy.includes(d.focus)) {
@@ -103,7 +104,6 @@ function check(days: Day[]) {
       expect(heavy.includes(days[i + 1]?.focus ?? ''), `${d.key} heavy two days in a row`).toBe(false)
     }
   })
-  if (process.env.SIM_PRINT) console.log(out.join('\n'))
   return out
 }
 

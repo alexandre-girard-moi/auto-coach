@@ -7,6 +7,7 @@ import { dayKey, type EngineInput } from './context'
 import { FINGER_MAX_IDS } from './fingers'
 import { deloadStatus } from './periodization'
 import { recommend } from './recommend'
+import { PLAN_TO_SESSION_TYPE } from './climbing'
 
 interface Day {
   key: string
@@ -35,6 +36,7 @@ function simulate(profile: UserProfile, weeks: number): Day[] {
       durationMin: plan.estimatedMin,
       rpe: plan.focus === 'lightFingers' || plan.focus === 'activeRecovery' ? 3 : 8,
       pain: [],
+      deload: plan.deload,
       ...extra,
     })
     for (const s of plan.steps)
@@ -71,9 +73,10 @@ function simulate(profile: UserProfile, weeks: number): Day[] {
         type: 'climbing',
         focus: 'climbing',
         durationMin: 110,
-        rpe: t === 'limit' ? 8 : t === 'volume' ? 6 : 4,
+        rpe: t === 'limit' || t === 'mixed' ? 8 : t === 'volume' ? 6 : 4,
+        deload: day.deload || undefined,
         pain: [],
-        climbing: { sessionType: t === 'limit' ? 'force' : t, plan: t, fingerFeel: 2, forearmFatigue: 3, warmupIncluded: true },
+        climbing: { sessionType: PLAN_TO_SESSION_TYPE[t], plan: t, fingerFeel: 2, forearmFatigue: 3, warmupIncluded: true },
       })
     } else if (r.plan) {
       day.fingerMax = log(r.plan, now)

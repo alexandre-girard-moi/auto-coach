@@ -1,9 +1,10 @@
 import { levelAt, levelIndex, scaleById, type GradeLevel } from '../data/grades'
 import type { ActivitySession, BoulderLog, ClimbPlanType, ClimbingSessionType, RecoveryState, StructureId } from '../domain/types'
 import { STRUCTURE_SHORT } from '../domain/structures'
-import { dayKey, hoursBetween, type EngineInput } from './context'
+import { calendarDays, dayKey, hoursBetween, type EngineInput } from './context'
 import { FINGER_MAX_EXPOSURES_PER_WEEK, fingerExposures, isLimitClimb } from './fingers'
 import { repriseNearlyDone } from './pain'
+import { deloadStatus } from './periodization'
 import { computeRecovery, recoveryMap } from './recovery'
 
 /**
@@ -15,6 +16,9 @@ import { computeRecovery, recoveryMap } from './recovery'
  *   performance (Hacques 2024, van Bergen 2025, Medernach 2025);
  * - readiness to climb hard comes back ~60 h after a hard bouldering day (Gáspari 2024);
  * - intensity is an injury risk factor (Quarmby 2023): at most 2 limit sessions per week.
+ * Climbing close to the limit is the most specific stimulus for grade progress: the second hard
+ * session of the week is "mixed" (limit attempts, then volume), which adds hard attempts without
+ * doubling the finger load (no pre-climb block on that day).
  */
 
 export interface ClimbGuide {
@@ -32,6 +36,10 @@ export interface ClimbGuide {
   mainMin: number
   /** Suggest finishing after this many boulders (volume / technique). */
   targetBoulders?: number
+  /** Mixed session: after this many minutes of main block, switch to the volume part. */
+  switchAfterMin?: number
+  /** Mixed session: rest and targets of the volume part. */
+  second?: { restSec: number; attemptsPerBoulder: number; targetLevels: GradeLevel[] }
   targetLevels: GradeLevel[]
   restTip: string
   styleOfDay?: string
@@ -80,12 +88,14 @@ export function climbRestriction(rec: Record<StructureId, RecoveryState>): { for
 
 export const PLAN_TO_SESSION_TYPE: Record<ClimbPlanType, ClimbingSessionType> = {
   limit: 'force',
+  mixed: 'mixte',
   volume: 'volume',
   technique: 'technique',
 }
 
 export const PLAN_LABEL: Record<ClimbPlanType, string> = {
   limit: 'Bloc limite',
+  mixed: 'Mixte : limite puis volume',
   volume: 'Volume et styles',
   technique: 'Technique facile',
 }
@@ -106,21 +116,52 @@ const realisedClimbs = (input: EngineInput) =>
 
 const isLimit = isLimitClimb
 
-/** Level actually reached: the profile level, raised once 3 boulders of the next level are sent within 60 days. */
+/** Level the guided sessions aim at: the profile level, changed only by the user (one-tap validation). */
 export function effectiveLevel(input: EngineInput): GradeLevel {
   const scale = scaleById(input.profile.gradeScale)
-  let idx = Math.max(0, levelIndex(scale, input.profile.currentLevel))
-  const sentByLevel = new Map<number, number>()
-  for (const s of realisedClimbs(input)) {
-    if (hoursBetween(s.date, input.now) > 60 * 24 || (s.climbing?.scale ?? scale.id) !== scale.id) continue
-    for (const b of s.climbing?.blocs ?? []) {
-      if (!b.sent) continue
-      const i = levelIndex(scale, b.level)
-      sentByLevel.set(i, (sentByLevel.get(i) ?? 0) + 1)
-    }
+  return levelAt(scale, Math.max(0, levelIndex(scale, input.profile.currentLevel)))
+}
+
+export const LEVEL_UP_SENDS = 5
+export const LEVEL_UP_SESSIONS = 3
+export const LEVEL_WINDOW_DAYS = 56
+
+/** Guided climbs on the profile scale since the level was last set (and within 8 weeks). */
+function climbsSinceLevel(input: EngineInput) {
+  const scale = scaleById(input.profile.gradeScale)
+  const set = input.profile.levelSetAt
+  return realisedClimbs(input).filter(
+    (s) => hoursBetween(s.date, input.now) <= LEVEL_WINDOW_DAYS * 24 && (!set || s.date > set) && (s.climbing?.scale ?? scale.id) === scale.id,
+  )
+}
+
+/**
+ * Next level to propose: at least 5 boulders of a higher level sent, over at least 3 different
+ * sessions, in the last 8 weeks and since the level was last set. Never applied automatically.
+ */
+export function levelUpSuggestion(input: EngineInput): GradeLevel | undefined {
+  const scale = scaleById(input.profile.gradeScale)
+  const idx = Math.max(0, levelIndex(scale, input.profile.currentLevel))
+  if (idx >= scale.levels.length - 1) return undefined
+  let sends = 0
+  let sessions = 0
+  for (const s of climbsSinceLevel(input)) {
+    const n = (s.climbing?.blocs ?? []).filter((b) => b.sent && levelIndex(scale, b.level) > idx).length
+    sends += n
+    if (n) sessions++
   }
-  while ((sentByLevel.get(idx + 1) ?? 0) >= 3) idx++
-  return levelAt(scale, idx)
+  return sends >= LEVEL_UP_SENDS && sessions >= LEVEL_UP_SESSIONS ? levelAt(scale, idx + 1) : undefined
+}
+
+/** Level one step lower when the last 3 guided limit sessions sent nothing at the current level. */
+export function levelDownSuggestion(input: EngineInput): GradeLevel | undefined {
+  const scale = scaleById(input.profile.gradeScale)
+  const idx = Math.max(0, levelIndex(scale, input.profile.currentLevel))
+  if (idx === 0) return undefined
+  const last = climbsSinceLevel(input).filter((s) => isLimit(s) && s.climbing?.blocs?.length).slice(0, 3)
+  if (last.length < 3) return undefined
+  const sentAtLevel = last.some((s) => s.climbing!.blocs!.some((b) => b.sent && levelIndex(scale, b.level) >= idx))
+  return sentAtLevel ? undefined : levelAt(scale, idx - 1)
 }
 
 /** Which kind of bouldering session today, with the reasons. */
@@ -136,7 +177,8 @@ export function chooseClimbType(input: EngineInput, recovery: RecoveryState[]): 
   const climbs = realisedClimbs(input)
   const last = climbs[0]
   const hLast = last ? hoursBetween(last.date, input.now) : Infinity
-  const limitsWeek = climbs.filter((s) => hoursBetween(s.date, input.now) <= 7 * 24 && isLimit(s)).length
+  // Rolling week in calendar days: a Tuesday limit does not count against the next Tuesday.
+  const limitsWeek = climbs.filter((s) => calendarDays(s.date, input.now) < 7 && isLimit(s)).length
 
   if (rec.fingers.status === 'pain') {
     return { type: 'technique', reasons: ['Douleur aux doigts signalée : séance technique très facile, ou repos si ça tire.'] }
@@ -145,7 +187,7 @@ export function chooseClimbType(input: EngineInput, recovery: RecoveryState[]): 
   if (r.force) return { type: r.force, reasons: r.reasons }
   if (rec.fingers.reprise?.stage === 1) return { type: 'technique', reasons: r.reasons }
   const base = pickClimbType(input, rec, climbs, last, hLast, limitsWeek)
-  if (base.type === 'limit' && r.noLimit) return { type: 'volume', reasons: r.reasons }
+  if ((base.type === 'limit' || base.type === 'mixed') && r.noLimit) return { type: 'volume', reasons: r.reasons }
   return r.reasons.length ? { type: base.type, reasons: [...r.reasons, ...base.reasons] } : base
 }
 
@@ -173,11 +215,18 @@ function pickClimbType(
   if (limitsWeek >= 2) {
     return { type: 'volume', reasons: ['Déjà 2 séances limite cette semaine : l’intensité est le 1er facteur de blessure en bloc (Quarmby 2023). Volume et styles aujourd’hui.'] }
   }
-  if (rec.fingers.status === 'partial') {
-    return { type: 'volume', reasons: ['Doigts pas totalement récupérés : volume sur des blocs plus faciles plutôt que du max.'] }
+  const dl = deloadStatus(input)
+  if (dl.active) {
+    return { type: 'volume', reasons: ['Semaine de décharge : volume et styles variés, pas d’essais au max. L’intensité revient la semaine prochaine.'] }
   }
-  if (last && isLimit(last)) {
-    return { type: 'volume', reasons: ['On alterne : la dernière séance était au max, celle-ci élargit ton répertoire de mouvements.'] }
+  if (rec.fingers.status === 'partial') {
+    return { type: 'mixed', reasons: ['Doigts pas totalement récupérés : quelques essais durs en début de séance, puis du volume sur des blocs plus faciles.'] }
+  }
+  if (last && isLimit(last) && last.climbing?.plan !== 'mixed' && hLast <= 100) {
+    return {
+      type: 'mixed',
+      reasons: [`Dernière séance limite il y a ${Math.round(hLast / 24)} jours : séance mixte, tes essais durs d’abord, puis du volume pour élargir ton répertoire. Deux séances dures par semaine, c’est ce qui fait le plus progresser en cotation.`],
+    }
   }
   return {
     type: 'limit',
@@ -203,8 +252,37 @@ export function climbGuide(type: ClimbPlanType, input: EngineInput): ClimbGuide 
     `8–10 min : blocs faciles en montant progressivement (${name(lv(-3))} puis ${name(lv(-2))}).`,
   ]
 
+  if (type === 'mixed') {
+    const targets = [lv(0), lv(1)]
+    const second = font ? [lv(-2), lv(-1)] : [lv(-1)]
+    return {
+      type,
+      title: PLAN_LABEL.mixed,
+      why: [],
+      warmup: [
+        ...warmBase,
+        '3 suspensions de 10 s sur des réglettes de plus en plus petites (ou au Penta à 40 / 60 / 75 %), 1 min entre chaque.',
+        `5 min : 2 blocs ${name(lv(-1))} à réglettes.`,
+      ],
+      main: [
+        `35–40 min de limite : 3 à 4 blocs ${targets.map(name).join(' ou ')}, repos 3 min entre les essais.`,
+        `Puis 20 min de volume : blocs ${second.map(name).join(' et ')}, 1 à 2 essais chacun, repos 1 min 30.`,
+        'L’app passe toute seule au volume après 40 min.',
+        'Arrête les essais durs dès que tu rates des mouvements que tu passais avant.',
+      ],
+      cooldown: ['5 min de blocs très faciles ou de marche.', 'Étirements doux des avant-bras.'],
+      restSec: 180,
+      attemptsPerBoulder: 5,
+      mainMin: 60,
+      switchAfterMin: 40,
+      second: { restSec: 90, attemptsPerBoulder: 2, targetLevels: second },
+      targetLevels: targets,
+      restTip,
+      cautions,
+    }
+  }
   if (type === 'limit') {
-    const targets = font ? [lv(0), lv(1), lv(2)] : [lv(0), lv(1)]
+    const targets = [lv(0), lv(1)]
     return {
       type,
       title: PLAN_LABEL.limit,
@@ -237,7 +315,7 @@ export function climbGuide(type: ClimbPlanType, input: EngineInput): ClimbGuide 
       why: [],
       warmup: [...warmBase, '2–3 blocs à réglettes de plus en plus petites avant d’attaquer la série (montée en charge des doigts).'],
       main: [
-        `15–20 blocs ${targets.map(name).join(' et ')}, 1 à 2 essais chacun.`,
+        `12–15 blocs ${targets.map(name).join(' et ')}, 1 à 2 essais chacun.`,
         `Style du jour : ${style}. Va chercher des blocs que tu évites d’habitude.`,
         'Défi : refais certains blocs d’une 2e façon (autre méthode, autres pieds). Savoir varier ses méthodes est lié au niveau (van Bergen 2025).',
         'Repos court (1 min 30) : tu dois rester frais, pas finir rincé.',
@@ -246,7 +324,7 @@ export function climbGuide(type: ClimbPlanType, input: EngineInput): ClimbGuide 
       restSec: 90,
       attemptsPerBoulder: 2,
       mainMin: 50,
-      targetBoulders: 18,
+      targetBoulders: 14,
       targetLevels: targets,
       restTip,
       styleOfDay: style,

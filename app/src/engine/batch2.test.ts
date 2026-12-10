@@ -81,7 +81,10 @@ describe('finger safety', () => {
   })
 
   it('the max test adds 2 × 5 s at 90 % and 3 min before the first attempt', () => {
-    const plan = recommend(input(), 'maxStrength').plan!
+    // First test at the 3rd finger session: 2 sessions of max hangs before.
+    const hangs = [240, 150].map((h, i): ActivitySession => ({ id: 20 + i, date: ago(h), type: 'training', focus: 'maxStrength', durationMin: 30, rpe: 7, pain: [] }))
+    const hangSets = hangs.map((s): ExerciseSet => ({ sessionId: s.id!, exerciseId: 'max-nohang', setNumber: 1, durationSec: 10, variant: '4 doigts semi-arqué' }))
+    const plan = recommend(input({ sessions: hangs, sets: hangSets }), 'maxStrength').plan!
     const firstTest = plan.steps.findIndex((x) => x.kind === 'work' && x.exerciseId === 'finger-test')
     expect(firstTest).toBeGreaterThan(0)
     const warm = works(plan.steps.slice(0, firstTest)).filter((w) => w.exerciseId === 'light-nohang')
@@ -106,7 +109,7 @@ describe('finger safety', () => {
     const mainSets = (p: typeof normal) => works(p.steps).filter((w) => w.exerciseId === 'light-nohang' && w.setNumber > 0).length
     expect(mainSets(normal)).toBe(light.defaultSets)
     // Week 5 of the cycle: 3 strength sessions, the first 4 weeks ago.
-    const old = [29, 20, 10].map((d, i): ActivitySession => ({ id: 10 + i, date: ago(d * 24), type: 'training', focus: 'maxStrength', durationMin: 30, rpe: 7, pain: [] }))
+    const old = [29, 22, 15, 8].map((d, i): ActivitySession => ({ id: 10 + i, date: ago(d * 24), type: 'training', focus: 'maxStrength', durationMin: 30, rpe: 7, pain: [] }))
     const deload = recommend(input({ sessions: old }), 'lightFingers').plan!
     expect(mainSets(deload)).toBe(light.defaultSets - 1)
   })

@@ -10,13 +10,15 @@ import { recommend, withClimbDays } from '../engine/recommend'
 import { useEngineInput } from '../hooks/useEngine'
 import { loadActive, startWorkout } from '../lib/activeWorkout'
 import { loadClimb } from '../lib/activeClimb'
-import { effectiveLevel, PLAN_LABEL } from '../engine/climbing'
+import { levelDownSuggestion, levelUpSuggestion, LEVEL_UP_SENDS, PLAN_LABEL } from '../engine/climbing'
 import { fmtDate } from '../lib/format'
 import { MedicalAlert } from '../components/Form'
 import { ONGOING_PAIN_DAYS } from '../engine/pain'
 import type { PainCheckAnswer } from '../domain/types'
 
 const NO_CLIMB_KEY = 'auto-coach.no-climb'
+/** Level change proposal dismissed ("pas encore"): level id + date, asked again 14 days later. */
+const LEVEL_DISMISS_KEY = 'auto-coach.level-dismiss'
 const PICKABLE: Focus[] = ['maxStrength', 'power', 'complementary', 'lightFingers', 'activeRecovery']
 
 export default function Today() {
@@ -32,8 +34,15 @@ export default function Today() {
     return () => document.removeEventListener('visibilitychange', f)
   }, [])
 
-  // Level-up: 3 boulders of the next colour sent within 60 days.
-  const [levelUp, setLevelUp] = useState<string | undefined>()
+  // Level change proposals (never applied without the user's tap).
+  const [levelMsg, setLevelMsg] = useState<string | undefined>()
+  const [dismissed, setDismissed] = useState<{ id: string; at: string } | null>(() => {
+    try {
+      return JSON.parse(localStorage.getItem(LEVEL_DISMISS_KEY) ?? 'null')
+    } catch {
+      return null
+    }
+  })
   // "No gym today": remembered for the day only.
   const [noClimb, setNoClimb] = useState<string | null>(() => localStorage.getItem(NO_CLIMB_KEY))
   const setNoClimbToday = (on: boolean) => {
@@ -42,14 +51,6 @@ export default function Today() {
     else localStorage.removeItem(NO_CLIMB_KEY)
     setNoClimb(v)
   }
-  useEffect(() => {
-    if (!input) return
-    const eff = effectiveLevel({ ...input, now: new Date() })
-    if (eff.id !== input.profile.currentLevel) {
-      void saveProfile({ ...input.profile, currentLevel: eff.id, climbingLevel: eff.font })
-      setLevelUp(eff.label)
-    }
-  }, [input])
 
   const rec = useMemo(() => (input ? recommend({ ...input, now: new Date() }, forced, { noClimbToday: noClimb === dayKey(new Date()) }) : undefined), [input, forced, tick, noClimb])
   const active = loadActive()
@@ -72,6 +73,22 @@ export default function Today() {
       // A usual climbing day can only be skipped for today.
       if (date === today && !input.planned.some((p) => p.date === date)) setNoClimbToday(true)
     }
+  }
+
+  const nowIn = { ...input, now: new Date() }
+  const isDismissed = (id: string) => dismissed?.id === id && Date.now() - new Date(dismissed.at).getTime() < 14 * 86400000
+  const up = levelUpSuggestion(nowIn)
+  const down = up ? undefined : levelDownSuggestion(nowIn)
+  const proposal = up && !isDismissed(up.id) ? { level: up, dir: 'up' as const } : down && !isDismissed(down.id) ? { level: down, dir: 'down' as const } : undefined
+  const lvlName = (l: { label: string }) => (input.profile.gradeScale === 'font' ? l.label : l.label.toLowerCase())
+  const setLevel = async (id: string, font: string, label: string, dir: 'up' | 'down') => {
+    await saveProfile({ ...input.profile, currentLevel: id, climbingLevel: font, levelSetAt: new Date().toISOString() })
+    setLevelMsg(dir === 'up' ? `Niveau validé : ${label}. Tes séances limite visent maintenant plus haut.` : `Cibles ajustées sur ${label}. On remontera quand les réussites reviendront.`)
+  }
+  const dismissLevel = (id: string) => {
+    const v = { id, at: new Date().toISOString() }
+    localStorage.setItem(LEVEL_DISMISS_KEY, JSON.stringify(v))
+    setDismissed(v)
   }
 
   const pains = rec.recovery.filter((r) => r.pain)
@@ -99,8 +116,21 @@ export default function Today() {
         </div>
       )}
 
-      {levelUp && (
-        <div className="card accent">🎉 Niveau suivant : <b>{levelUp}</b>. Tu as réussi 3 blocs de ce niveau, tes séances limite visent maintenant plus haut.</div>
+      {levelMsg && <div className="card accent">{levelMsg}</div>}
+      {!levelMsg && proposal && (
+        <div className="card accent">
+          {proposal.dir === 'up' ? (
+            <p>🎉 Tu as réussi au moins {LEVEL_UP_SENDS} blocs au-dessus de ton niveau, sur 3 séances. Valider le passage en <b>{lvlName(proposal.level)}</b> ?</p>
+          ) : (
+            <p>Tes 3 dernières séances dures n’ont donné aucune réussite à ton niveau. On baisse les cibles d’un cran (<b>{lvlName(proposal.level)}</b>) ? Tu remonteras dès que ça passe.</p>
+          )}
+          <div className="row">
+            <button className="btn-primary grow" onClick={() => setLevel(proposal.level.id, proposal.level.font, lvlName(proposal.level), proposal.dir)}>
+              {proposal.dir === 'up' ? 'Valider' : 'Oui, baisser'}
+            </button>
+            <button className="grow" onClick={() => dismissLevel(proposal.level.id)}>{proposal.dir === 'up' ? 'Pas encore' : 'Non, je garde'}</button>
+          </div>
+        </div>
       )}
 
       {activeClimb && (

@@ -8,6 +8,8 @@ export interface ActiveWorkout {
   logs: Omit<ExerciseSet, 'sessionId'>[]
   /** Load overrides per exercise (user changed the load mid-session). */
   loadOverride: Record<string, number>
+  /** Bodyweight weighed at the start (finger loads = bodyweight − scale reading). */
+  bodyweightKg?: number
   /**
    * Timer state of the current step (absolute timestamps), so a reload or the phone
    * killing the tab resumes the countdown where it was. Only valid while timer.idx === idx.

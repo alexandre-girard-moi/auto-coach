@@ -1,6 +1,6 @@
 import { STATUS_LABEL } from '../domain/structures'
 import type { ActivitySession, RecoveryState, StructureId } from '../domain/types'
-import { hoursBetween, type EngineInput } from './context'
+import { calendarDays, hoursBetween, type EngineInput } from './context'
 import { computeRecovery } from './recovery'
 
 /**
@@ -25,10 +25,10 @@ export const FINGER_TEST_DAYS_AFTER_PAIN = 28
 
 const realised = (input: EngineInput) => input.sessions.filter((s) => !s.planned && new Date(s.date) <= input.now)
 
-/** A climbing session at the limit (guided 'limit', or a logged hard session). */
+/** A climbing session at the limit (guided 'limit' or 'mixed', or a logged hard session). */
 export const isLimitClimb = (s: ActivitySession) =>
   s.type === 'climbing' &&
-  (s.climbing?.plan === 'limit' || (!s.climbing?.plan && ['force', 'puissance', 'mixte'].includes(s.climbing?.sessionType ?? 'force')))
+  (s.climbing?.plan === 'limit' || s.climbing?.plan === 'mixed' || (!s.climbing?.plan && ['force', 'puissance', 'mixte'].includes(s.climbing?.sessionType ?? 'force')))
 
 /** Hours since the last hard climbing session (Infinity if none). */
 export function lastHardClimbHours(input: EngineInput): number {
@@ -57,9 +57,9 @@ export function hoursSinceFingerMax(input: EngineInput): number {
   return last ? hoursBetween(last.date, input.now) : Infinity
 }
 
-/** Intense finger exposures in the last 7 days: limit climbs + max finger sessions. */
+/** Intense finger exposures in the last 7 calendar days (today included): limit climbs + max finger sessions. */
 export function fingerExposures(input: EngineInput): number {
-  const recent = (s: ActivitySession) => hoursBetween(s.date, input.now) < 7 * 24
+  const recent = (s: ActivitySession) => calendarDays(s.date, input.now) < 7
   return realised(input).filter((s) => recent(s) && isLimitClimb(s)).length + fingerMaxSessions(input).filter(recent).length
 }
 

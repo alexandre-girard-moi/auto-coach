@@ -33,6 +33,13 @@ export const dayKey = (d: Date | string) => {
   return `${x.getFullYear()}-${m}-${day}`
 }
 
+/** Calendar days between a date and now (0 = same day), whatever the time of day. */
+export const calendarDays = (date: Date | string, now: Date | string) => {
+  const a = new Date(dayKey(date) + 'T12:00:00').getTime()
+  const b = new Date(dayKey(now) + 'T12:00:00').getTime()
+  return Math.round((b - a) / DAY)
+}
+
 export const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v))
 
 export const roundTo = (v: number, step: number) => Math.round(v / step) * step

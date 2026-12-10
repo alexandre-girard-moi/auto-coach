@@ -45,24 +45,25 @@ export const HOWTO: Record<string, HowTo> = {
   },
   'max-nohang': {
     setup:
-      'Penta accroché à la charge (sac/poids) ou suspendu, pieds au sol sur une balance. Note la lecture de la balance bras relâchés : c’est ton poids.',
+      'Penta suspendu à la barre, debout sur la balance, deux mains. L’app te pèse en début de séance (bras relâchés) : c’est ton poids du jour.',
     steps: [
       'Place les doigts sur la prise (semi-arqué : 2e phalange à ~90°, pouce libre).',
       'Mets en charge progressivement en 1–2 s, sans à-coup, en poussant sur les jambes le moins possible.',
       'Tiens 10 s à un effort de ~8/10 (tu pourrais tenir ~3 s de plus).',
-      'Lis la balance pendant l’effort : charge sur les doigts = ton poids − lecture.',
+      'Lis la balance pendant l’effort : charge sur les doigts = ton poids du jour − lecture.',
+      'Ne mets pas de poids accroché au Penta : le calcul suppose que tu tires sur une prise fixe, debout sur la balance.',
     ],
     mistakes: ['Arquer complètement (pouce sur l’index)', 'Charger d’un coup', 'Changer de trou d’une séance à l’autre'],
     video: 'no hang device lifting edge technique',
   },
   'finger-test': {
     setup:
-      'Comme le no-hang force max : Penta chargé ou suspendu, pieds au sol sur la balance. Doigts bien échauffés (l’app fait l’échauffement avant).',
+      'Comme le no-hang force max : Penta suspendu à la barre, debout sur la balance, deux mains. Doigts bien échauffés (l’app fait l’échauffement avant).',
     steps: [
-      'Place les doigts sur ta prise habituelle (même trou à chaque test).',
+      'Place les doigts sur ta prise habituelle (même trou à chaque test : l’app te la rappelle).',
       'Monte en charge en 2 s, puis tire à fond pendant 6 s, sans à-coup.',
       'Regarde la lecture la plus basse de la balance pendant l’effort.',
-      'Pendant le repos, entre cette lecture dans l’app : elle calcule ta force max (ton poids − lecture).',
+      'Pendant le repos, entre cette lecture dans l’app : elle calcule ta force max (ton poids du jour − lecture).',
       'Deux essais par prise : l’app garde le meilleur.',
     ],
     mistakes: ['Tirer d’un coup sec', 'Changer de prise entre deux tests', 'Tester avec les doigts fatigués'],

@@ -11,7 +11,7 @@ import type {
 import { STATUS_ORDER, STRUCTURE_SHORT, STATUS_LABEL } from '../domain/structures'
 import { hoursBetween, type EngineInput } from './context'
 import { exerciseHistory, fingerReference, FINGER_TEST_EVERY_DAYS, lastFingerTest, suggest, type Suggestion } from './progression'
-import { deloadStatus } from './periodization'
+import { DELOAD_FINGER_FACTOR, DELOAD_FINGER_SETS, deloadStatus } from './periodization'
 import { recoveryMap } from './recovery'
 import { FINGER_MAX_IDS, fingerMaxBlocker, lastHardClimbHours } from './fingers'
 
@@ -138,6 +138,16 @@ export function stepDuration(step: WorkoutStep, byId: Record<string, Exercise>) 
   return ex ? workDuration(ex, step.target, step.repeats, step.repeatRest) : 30
 }
 
+/** Loads scaled by a factor (deload week), rounded like the rest of the app. */
+function scaleSug(sug: Suggestion, f: number): Suggestion {
+  if (f === 1) return sug
+  return {
+    ...sug,
+    loadKg: sug.loadKg != null ? Math.max(0, Math.round((sug.loadKg * f) / 1.25) * 1.25) : undefined,
+    loadByVariant: sug.loadByVariant ? Object.fromEntries(Object.entries(sug.loadByVariant).map(([k, v]) => [k, Math.round(v * f * 2) / 2])) : undefined,
+  }
+}
+
 /** Elbow / shoulder / forearm return after pain: loads -20 % on exercises loading the zone. */
 function withRepriseLoads(ex: Exercise, sug: Suggestion, rec: RecMap, notes: string[]): Suggestion {
   const zones = (['forearms', 'elbowFlexors', 'shoulders'] as StructureId[]).filter((k) => rec[k]?.reprise && (ex.structures[k] ?? 0) >= 0.3)
@@ -235,9 +245,9 @@ class Builder {
   }
 
   /** Main exercise with optional fillers performed inside its rest periods. */
-  paired(main: Exercise, sets: number, fillers: Exercise[], warmupSet = false) {
+  paired(main: Exercise, sets: number, fillers: Exercise[], warmupSet = false, loadFactor = 1) {
     const { input } = this.ctx
-    const sug = withRepriseLoads(main, suggest(main, input), this.ctx.rec, this.notes)
+    const sug = withRepriseLoads(main, scaleSug(suggest(main, input), loadFactor), this.ctx.rec, this.notes)
     if (sug.note) this.notes.push(`${main.name} : ${sug.note}`)
     if (warmupSet && sug.loadKg != null) {
       // Ramp: 50 % x3 then 75 % x2 (approach sets, not stored).
@@ -355,11 +365,18 @@ function pickFillers(ctx: Ctx, main: Exercise, max = main.restSec >= 150 ? 3 : 2
  * repeaters at 80 % once in every 3 sessions (strength + strength-endurance, Devise 2022),
  * otherwise max hangs (pure max strength).
  */
-function chooseFingerMax(ctx: Ctx, b: Builder): Exercise {
+function chooseFingerMax(ctx: Ctx, b: Builder, deload = false): Exercise {
   const { input, byId } = ctx
   const base = byId['max-nohang']
+  // Deload week: max hangs only, lighter (no test, no repeaters).
+  if (deload) return base
   const test = byId['finger-test']
-  if (test && ctx.usable(test, true)) {
+  // First test at the 3rd finger strength session: two sessions of max hangs to learn the
+  // device and the grip before an all-out effort.
+  const hangSessions = exerciseHistory(input, 'max-nohang').length
+  if (test && ctx.usable(test, true) && !lastFingerTest(input) && hangSessions < 2) {
+    b.notes.push(`Test de force doigts à ta 3e séance doigts (après ${2 - hangSessions} séance${hangSessions === 1 ? '' : 's'} de suspensions pour prendre tes repères).`)
+  } else if (test && ctx.usable(test, true)) {
     const last = lastFingerTest(input)
     if (!last || hoursBetween(last.date, input.now) >= FINGER_TEST_EVERY_DAYS * 24) {
       b.notes.push(last ? 'Test de force doigts : ça fait 6 semaines, on remesure pour recaler les charges.' : 'Premier test de force doigts : il sert à calculer tes charges.')
@@ -382,11 +399,12 @@ function chooseFingerMax(ctx: Ctx, b: Builder): Exercise {
  * target load (scale reading shown and spoken), 45 s apart, then 2 min. Before the max test,
  * 2 extra hangs of 5 s at 90 % and 3 min of rest. Warm-up steps are not stored.
  */
-function fingerWarmup(b: Builder, ctx: Ctx, main: Exercise) {
+function fingerWarmup(b: Builder, ctx: Ctx, main: Exercise, loadFactor = 1) {
   const light = ctx.byId['light-nohang']
   if (!light) return
   const grip = '4 doigts semi-arqué'
-  const target = main.id === 'finger-test' ? fingerReference(ctx.input)?.[grip] : suggest(main, ctx.input).loadByVariant?.[grip]
+  const ref = main.id === 'finger-test' ? fingerReference(ctx.input)?.[grip] : suggest(main, ctx.input).loadByVariant?.[grip]
+  const target = ref != null ? ref * loadFactor : undefined
   const hang = (pct: number, sec: number, label: string): WorkoutStep => ({
     kind: 'work',
     exerciseId: light.id,
@@ -438,11 +456,17 @@ export function generatePlan(focus: Focus, input: EngineInput, recovery: Recover
   if (focus === 'rest' || focus === 'climbing') return {}
 
   const dl = deloadStatus(input)
+  // Plans generated during a deload week are flagged, and the session saved from them too.
+  const tagDeload = (p: WorkoutPlan): WorkoutPlan => (dl.active ? { ...p, deload: true } : p)
   const vol = (n: number) => Math.max(2, Math.round(n * dl.volumeFactor))
   if (dl.active && dl.reason && focus !== 'lightFingers' && focus !== 'activeRecovery') b.notes.push(dl.reason)
 
   if (focus === 'maxStrength') {
-    const fingers = chooseFingerMax(ctx, b)
+    const fingers = chooseFingerMax(ctx, b, dl.active)
+    const fingerFactor = dl.active && fingers.id === 'max-nohang' ? DELOAD_FINGER_FACTOR : 1
+    const grip = input.profile.pentaGrip?.trim()
+    if (grip) b.notes.push(`Prise Penta : ${grip} (la même à chaque séance).`)
+    if (fingerFactor < 1) b.notes.push(`Décharge doigts : ${DELOAD_FINGER_SETS} séries à −10 %.`)
     const pull = ctx.usable(ex('weighted-pullup')) ? ex('weighted-pullup') : ctx.usable(ex('archer-pullup'), true) ? ex('archer-pullup') : undefined
     const fingersOk = fingers && ctx.usable(fingers, true)
     if (!pull && !fingersOk) {
@@ -458,8 +482,8 @@ export function generatePlan(focus: Focus, input: EngineInput, recovery: Recover
       if (extraNote) nb.notes.push(extraNote)
       warmupPull(nb, ctx)
       if (fingerSets) {
-        fingerWarmup(nb, ctx, fingers)
-        nb.paired(fingers, fingerSets, pickFillers(ctx, fingers))
+        fingerWarmup(nb, ctx, fingers, fingerFactor)
+        nb.paired(fingers, fingerSets, pickFillers(ctx, fingers), false, fingerFactor)
         nb.notes.push('Doigts avant le tirage : la qualité des suspensions passe en premier.')
         if (pullSets) nb.restWithMobility(120, pull!.name, 60)
       } else if (fingers) {
@@ -470,7 +494,7 @@ export function generatePlan(focus: Focus, input: EngineInput, recovery: Recover
       nb.trimTrailingRest()
       return nb
     }
-    let fingerSets = fingersOk ? vol(fingers.defaultSets) : 0
+    let fingerSets = fingersOk ? (fingerFactor < 1 ? Math.min(DELOAD_FINGER_SETS, fingers.defaultSets) : vol(fingers.defaultSets)) : 0
     let pullSets = pull ? vol(pull.defaultSets) : 0
     let nb = build(fingerSets, pullSets)
     // Shrink pull first down to 2 sets (secondary block), fingers down to 3.
@@ -485,7 +509,7 @@ export function generatePlan(focus: Focus, input: EngineInput, recovery: Recover
       else fingerSets = 0
       nb = build(fingerSets, pullSets, 'Temps limité : un seul bloc principal aujourd’hui.')
     }
-    return { plan: finish(nb, focus, 'Force maximale') }
+    return { plan: tagDeload(finish(nb, focus, 'Force maximale')) }
   }
 
   if (focus === 'power') {
@@ -501,7 +525,7 @@ export function generatePlan(focus: Focus, input: EngineInput, recovery: Recover
     }
     b.trimTrailingRest()
     b.notes.push('Arrête la série dès que la vitesse baisse : en puissance, la qualité prime.')
-    return { plan: finish(b, focus, 'Puissance') }
+    return { plan: tagDeload(finish(b, focus, 'Puissance')) }
   }
 
   if (focus === 'complementary') {
@@ -534,7 +558,7 @@ export function generatePlan(focus: Focus, input: EngineInput, recovery: Recover
     }
     b.trimTrailingRest()
     b.notes.push('Circuit sans temps mort : les exercices s’enchaînent sur des zones différentes.')
-    return { plan: finish(b, focus, 'Renforcement complémentaire') }
+    return { plan: tagDeload(finish(b, focus, 'Renforcement complémentaire')) }
   }
 
   if (focus === 'lightFingers') {
@@ -549,7 +573,7 @@ export function generatePlan(focus: Focus, input: EngineInput, recovery: Recover
     b.paired(lightEx, dl.active ? Math.max(2, light.defaultSets - 1) : light.defaultSets, fillers)
     b.trimTrailingRest()
     b.notes.push('Effort ≤ 4/10 (30–40 % de ta force max), pieds au sol.')
-    return { plan: finish(b, focus, 'No-hang léger') }
+    return { plan: tagDeload(finish(b, focus, 'No-hang léger')) }
   }
 
   // active recovery
@@ -561,7 +585,7 @@ export function generatePlan(focus: Focus, input: EngineInput, recovery: Recover
     }
   }
   b.notes.push('Ajoute 20–30 min de marche si tu peux : ça aide sans fatiguer.')
-  return { plan: finish(b, focus, 'Récupération active') }
+  return { plan: tagDeload(finish(b, focus, 'Récupération active')) }
 }
 
 /**
@@ -580,6 +604,8 @@ export function generatePreClimb(input: EngineInput, recovery: RecoveryState[]):
   const b = new Builder(ctx)
   fingerWarmup(b, ctx, fingers)
   b.paired(fingers, 3, [])
+  const grip = input.profile.pentaGrip?.trim()
+  if (grip) b.notes.push(`Prise Penta : ${grip} (la même à chaque séance).`)
   b.trimTrailingRest()
   b.notes.push('À faire après ton échauffement sur blocs faciles, avant les essais durs. Puis 10–15 min de transition avant tes blocs max.')
   return { ...finish(b, 'maxStrength', 'Doigts avant de grimper'), kind: 'preClimb' }

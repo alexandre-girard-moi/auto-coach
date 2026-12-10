@@ -128,9 +128,7 @@ describe('recommendation engine', () => {
 
 describe('deload', () => {
   it('cuts volume every 5th week', () => {
-    const sessions: ActivitySession[] = [{ id: 1, date: ago(24 * 7 * 4 + 24), type: 'training', durationMin: 25, rpe: 8, pain: [], focus: 'maxStrength' },
-      { id: 2, date: ago(24 * 14), type: 'training', durationMin: 25, rpe: 8, pain: [], focus: 'maxStrength' },
-      { id: 3, date: ago(24 * 7), type: 'training', durationMin: 25, rpe: 8, pain: [], focus: 'maxStrength' }]
+    const sessions: ActivitySession[] = [29, 22, 15, 8, 3].map((d, i) => ({ id: i + 1, date: ago(24 * d), type: 'training', durationMin: 25, rpe: 8, pain: [], focus: 'maxStrength' }))
     const r = recommend(input({ sessions }), 'maxStrength')
     const pullSets = r.plan!.steps.filter((s) => s.kind === 'work' && s.exerciseId === 'weighted-pullup' && s.setNumber > 0).length
     expect(pullSets).toBe(2)
@@ -198,10 +196,13 @@ describe('finger test and repeaters (Devise 2022)', () => {
   ]
   const build = (...xs: [ActivitySession, ExerciseSet[]][]) => ({ sessions: xs.map((x) => x[0]), sets: xs.flatMap((x) => x[1]) })
 
-  it('asks for a reference test when a scale is available and none was done', () => {
-    const r = recommend(input({ profile: withScale }), 'maxStrength')
+  it('asks for a reference test at the 3rd finger session when a scale is available', () => {
+    const first = recommend(input({ profile: withScale }), 'maxStrength')
+    expect(work(first).some((s) => s.exerciseId === 'finger-test')).toBe(false)
+    expect(first.plan!.notes.join(' ')).toMatch(/3e séance doigts/)
+    const r = recommend(input({ profile: withScale, ...build(maxHang(2, 24 * 10), maxHang(3, 24 * 6)) }), 'maxStrength')
     expect(work(r).some((s) => s.exerciseId === 'finger-test')).toBe(true)
-    const none = recommend(input(), 'maxStrength')
+    const none = recommend(input({ profile: { ...DEFAULT_PROFILE, equipment: DEFAULT_PROFILE.equipment.filter((e) => e !== 'scale') } }), 'maxStrength')
     expect(work(none).some((s) => s.exerciseId === 'finger-test')).toBe(false)
     expect(none.plan!.notes.join(' ')).toMatch(/Balance/)
   })
@@ -231,15 +232,15 @@ describe('finger test and repeaters (Devise 2022)', () => {
 })
 
 describe('guided bouldering', async () => {
-  const { chooseClimbType, climbGuide, effectiveLevel, openProjects } = await import('./climbing')
-  const climb = (id: number, h: number, plan: 'limit' | 'volume' | 'technique', blocs: import('../domain/types').BoulderLog[] = []): ActivitySession => ({
+  const { chooseClimbType, climbGuide, effectiveLevel, levelUpSuggestion, openProjects, PLAN_TO_SESSION_TYPE } = await import('./climbing')
+  const climb = (id: number, h: number, plan: 'limit' | 'mixed' | 'volume' | 'technique', blocs: import('../domain/types').BoulderLog[] = []): ActivitySession => ({
     id,
     date: ago(h),
     type: 'climbing',
     durationMin: 100,
-    rpe: plan === 'limit' ? 8 : 6,
+    rpe: plan === 'limit' || plan === 'mixed' ? 8 : 6,
     pain: [],
-    climbing: { sessionType: plan === 'limit' ? 'force' : plan, plan, scale: 'climbup', blocs, fingerFeel: 2, forearmFatigue: 3, warmupIncluded: true },
+    climbing: { sessionType: PLAN_TO_SESSION_TYPE[plan], plan, scale: 'climbup', blocs, fingerFeel: 2, forearmFatigue: 3, warmupIncluded: true },
   })
   const type = (sessions: ActivitySession[]) => {
     const inp = input({ sessions })
@@ -253,24 +254,33 @@ describe('guided bouldering', async () => {
     expect(g.restSec).toBe(180)
   })
 
-  it('alternates: volume less than 60 h after a limit session, limit again after recovery', () => {
-    expect(type([climb(1, 40, 'limit')])).not.toBe('limit')
+  it('volume less than 60 h after a limit session, mixed 60-100 h after it, limit again after a mixed one', () => {
+    expect(type([climb(1, 40, 'limit')])).toBe('volume')
+    expect(type([climb(1, 72, 'limit')])).toBe('mixed')
     expect(type([climb(1, 96, 'volume'), climb(2, 200, 'limit')])).toBe('limit')
+    expect(type([climb(1, 72, 'mixed'), climb(2, 168, 'limit')])).toBe('limit')
   })
 
   it('never more than 2 limit sessions in 7 days', () => {
     expect(type([climb(1, 72, 'limit'), climb(2, 150, 'limit')])).toBe('volume')
   })
 
-  it('levels up after 3 sends of the next colour, and follows named projects', () => {
+  it('proposes the next level after 5 sends over 3 sessions (never applied by itself), and follows named projects', () => {
     const blocs = [
       { level: 'blanc', label: 'Toit jaune', attempts: 6, sent: false },
       { level: 'blanc', attempts: 3, sent: true },
       { level: 'blanc', attempts: 2, sent: true },
     ]
-    expect(effectiveLevel(input({ sessions: [climb(1, 100, 'limit', blocs)] })).id).toBe('rouge')
+    expect(levelUpSuggestion(input({ sessions: [climb(1, 100, 'limit', blocs)] }))).toBeUndefined()
     const more = [climb(1, 100, 'limit', blocs), climb(2, 300, 'limit', [{ level: 'blanc', attempts: 4, sent: true }])]
-    expect(effectiveLevel(input({ sessions: more })).id).toBe('blanc')
+    // 3 sends over 2 sessions: not yet.
+    expect(levelUpSuggestion(input({ sessions: more }))).toBeUndefined()
+    const five = [...more, climb(4, 500, 'mixed', [{ level: 'blanc', attempts: 1, sent: true }, { level: 'blanc', attempts: 2, sent: true }])]
+    expect(levelUpSuggestion(input({ sessions: five }))?.id).toBe('blanc')
+    // The guided sessions keep aiming at the validated level.
+    expect(effectiveLevel(input({ sessions: five })).id).toBe('rouge')
+    // Sends before the level was last set do not count.
+    expect(levelUpSuggestion(input({ sessions: five, profile: { ...DEFAULT_PROFILE, levelSetAt: ago(200) } }))).toBeUndefined()
     const p = openProjects(input({ sessions: more }))
     expect(p.map((x) => x.label)).toEqual(['Toit jaune'])
     const sent = [...more, climb(3, 50, 'limit', [{ level: 'blanc', label: 'toit jaune', attempts: 1, sent: true }])]

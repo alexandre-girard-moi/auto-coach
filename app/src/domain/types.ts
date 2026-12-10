@@ -111,7 +111,8 @@ export type ActivityType =
 export type ClimbingSessionType = 'technique' | 'volume' | 'force' | 'puissance' | 'mixte'
 
 /** Guided bouldering session type chosen by the coach. */
-export type ClimbPlanType = 'limit' | 'volume' | 'technique'
+/** 'mixed': limit attempts first, then volume (second hard session of the week). */
+export type ClimbPlanType = 'limit' | 'mixed' | 'volume' | 'technique'
 
 /** One boulder tried during a guided session. */
 export interface BoulderLog {
@@ -185,6 +186,10 @@ export interface ActivitySession {
   planned?: boolean // séance prévue (non réalisée)
   /** Short finger block done right before climbing (not a strength session of its own). */
   preClimb?: boolean
+  /** Bodyweight weighed at the start of the session (finger loads = bodyweight − scale reading). */
+  bodyweightKg?: number
+  /** Session done during a deload week. */
+  deload?: boolean
 }
 
 export interface ExerciseSet {
@@ -244,6 +249,8 @@ export interface UserProfile {
   /** Grade scale of the gym (see data/grades.ts) and current level in it. */
   gradeScale: string
   currentLevel: string
+  /** When currentLevel was last set (validated level-up, manual change): sends before it do not count. */
+  levelSetAt?: string
   /** 'auto': the coach proposes climbing days; 'manual': only days the user plans. */
   climbScheduling?: 'auto' | 'manual'
   /** Usual climbing days (Date.getDay(): 0 = Sunday). Empty: the coach proposes days. */
@@ -265,6 +272,8 @@ export interface UserProfile {
   lightFingersPerWeek: number
   voice: boolean
   sounds: boolean
+  /** Grip used on the Penta for finger tests and max hangs (same hold every time). */
+  pentaGrip?: string
 }
 
 export interface RecoveryState {
@@ -330,6 +339,8 @@ export interface WorkoutPlan {
   focus: Focus
   /** 'preClimb': finger block before a climbing session. */
   kind?: 'preClimb'
+  /** Generated during a deload week. */
+  deload?: boolean
   title: string
   blocks: WorkoutBlock[]
   steps: WorkoutStep[]

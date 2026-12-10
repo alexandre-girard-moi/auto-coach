@@ -4,6 +4,7 @@ import { db } from '../db/db'
 import { scaleById, type GradeLevel } from '../data/grades'
 import type { ClimbPlanType, PainReport, UserProfile } from '../domain/types'
 import { chooseClimbType, climbGuide, openProjects, PLAN_LABEL, PLAN_TO_SESSION_TYPE, summarizeBlocs } from '../engine/climbing'
+import { deloadStatus } from '../engine/periodization'
 import { dayKey } from '../engine/context'
 import { computeRecovery } from '../engine/recovery'
 import { useEngineInput } from '../hooks/useEngine'
@@ -54,7 +55,7 @@ export default function ClimbSession() {
           unlockAudio()
           // Speaking inside the tap unlocks speech synthesis on iOS.
           if (input.profile.voice) speak('C’est parti, commence par l’échauffement', { priority: true })
-          setClimb(startClimb(t, input.profile.gradeScale))
+          setClimb(startClimb(t, input.profile.gradeScale, deloadStatus({ ...input, now: new Date() }).active))
         }}
       />
     )
@@ -85,7 +86,7 @@ function ClimbStart({ onStart }: { onStart: (t: ClimbPlanType) => void }) {
         <p className="small"><b>Séance :</b> {g.main.join(' ')}</p>
       </div>
       <button className="btn-primary btn-big" onClick={() => onStart(t)}>C’est parti</button>
-      <ChipPicker label="Changer de type" options={['limit', 'volume', 'technique'] as ClimbPlanType[]} value={t} onChange={setType} render={(x) => PLAN_LABEL[x]} />
+      <ChipPicker label="Changer de type" options={['limit', 'mixed', 'volume', 'technique'] as ClimbPlanType[]} value={t} onChange={setType} render={(x) => PLAN_LABEL[x]} />
       <button className="btn-ghost" onClick={() => nav('/log/climb')}>Enregistrer une séance sans guidage</button>
     </div>
   )
@@ -151,6 +152,16 @@ function ClimbPlayer({ climb, update, profile }: { climb: ActiveClimb; update: (
     }
   }, [now, climb.restEnd, climb.current, bip, say, update])
 
+  // Mixed session: announce the switch to the volume part once.
+  const switched = useRef(false)
+  useEffect(() => {
+    if (guide?.switchAfterMin == null || !climb.mainStartedAt || climb.phase !== 'main' || switched.current) return
+    if ((now - new Date(climb.mainStartedAt).getTime()) / 60000 >= guide.switchAfterMin) {
+      switched.current = true
+      say(`${guide.switchAfterMin} minutes de blocs durs : passe au volume, blocs plus faciles, repos 1 minute 30`, true)
+    }
+  }, [now, guide, climb.mainStartedAt, climb.phase, say])
+
   if (!guide || !input) return null
   const elapsed = (now - new Date(climb.startedAt).getTime()) / 1000
   const mainElapsedMin = climb.mainStartedAt ? (now - new Date(climb.mainStartedAt).getTime()) / 60000 : 0
@@ -158,6 +169,12 @@ function ClimbPlayer({ climb, update, profile }: { climb: ActiveClimb; update: (
   const curLevel = cur ? scale.levels.find((l) => l.id === cur.level) : undefined
   const done = guide.targetBoulders ? climb.blocs.length >= guide.targetBoulders : false
   const timeUp = mainElapsedMin >= guide.mainMin
+  // Mixed session: limit part first, then volume (shorter rests, easier targets).
+  const volumePart = guide.switchAfterMin != null && guide.second != null && mainElapsedMin >= guide.switchAfterMin
+  const hardPart = climb.type === 'limit' || (climb.type === 'mixed' && !volumePart)
+  const restSec = volumePart ? guide.second!.restSec : guide.restSec
+  const attemptsPerBoulder = volumePart ? guide.second!.attemptsPerBoulder : guide.attemptsPerBoulder
+  const targetLevels = volumePart ? guide.second!.targetLevels : guide.targetLevels
 
   const startRest = (sec: number) => {
     say(`Repos ${sec >= 120 ? `${Math.round(sec / 60)} minutes` : `${sec} secondes`}`)
@@ -169,8 +186,10 @@ function ClimbPlayer({ climb, update, profile }: { climb: ActiveClimb; update: (
   }
   const attempt = (sent: boolean) => {
     if (climb.current == null) return
-    const restEnd = startRest(guide.restSec)
-    if (sent) say('Bravo !')
+    const flash = sent && climb.blocs[climb.current].attempts === 0
+    // Volume and technique: a boulder sent first try needs no full rest, pick the next one.
+    const restEnd = flash && !hardPart ? null : startRest(restSec)
+    if (sent) say(flash && !hardPart ? 'Bravo ! Enchaîne sur le suivant' : 'Bravo !')
     update((c) => {
       const blocs = [...c.blocs]
       const b = blocs[c.current!]
@@ -255,9 +274,10 @@ function ClimbPlayer({ climb, update, profile }: { climb: ActiveClimb; update: (
     <div className="player">
       {top}
       <div className="player-main">
+        {volumePart && !timeUp && <div className="info">Partie volume : blocs plus faciles, repos 1 min 30.</div>}
         {(timeUp || done) && (
           <div className="info">
-            {climb.type === 'limit' ? `${Math.round(mainElapsedMin)} min de blocs durs : un dernier essai puis retour au calme.` : 'Objectif atteint : passe au retour au calme quand tu veux.'}
+            {climb.type === 'limit' || climb.type === 'mixed' ? `${Math.round(mainElapsedMin)} min de blocs durs : un dernier essai puis retour au calme.` : 'Objectif atteint : passe au retour au calme quand tu veux.'}
           </div>
         )}
         {resting && (
@@ -277,16 +297,16 @@ function ClimbPlayer({ climb, update, profile }: { climb: ActiveClimb; update: (
             <div className="muted small">Bloc en cours</div>
             <div style={{ margin: '6px 0' }}><LevelChip level={curLevel} big />{cur.label && <b style={{ marginLeft: 8 }}>{cur.label}</b>}</div>
             <div>{cur.attempts} essai{cur.attempts > 1 ? 's' : ''}</div>
-            {cur.attempts >= guide.attemptsPerBoulder && (
+            {cur.attempts >= attemptsPerBoulder && (
               <div className="warn small" style={{ marginTop: 6 }}>
-                {cur.attempts} essais sans réussite : change de bloc{climb.type === 'limit' ? (cur.label ? ' (il reste dans tes projets)' : ' (donne-lui un nom pour le garder en projet)') : ''}.
+                {cur.attempts} essais sans réussite : change de bloc{hardPart ? (cur.label ? ' (il reste dans tes projets)' : ' (donne-lui un nom pour le garder en projet)') : ''}.
               </div>
             )}
             <div className="row" style={{ marginTop: 10 }}>
               <button className="grow btn-big" onClick={() => attempt(false)}>Raté</button>
               <button className="grow btn-primary btn-big" onClick={() => attempt(true)}>Réussi !</button>
             </div>
-            {climb.type === 'limit' && !cur.label && (
+            {hardPart && !cur.label && (
               <input
                 style={{ marginTop: 8, width: '100%' }}
                 placeholder="Nom / repère pour le garder en projet (optionnel)"
@@ -297,17 +317,17 @@ function ClimbPlayer({ climb, update, profile }: { climb: ActiveClimb; update: (
           </div>
         ) : (
           <div className="card">
-            <div className="small"><b>Prochain bloc :</b> touche sa couleur{climb.type === 'limit' ? ' (cibles en premier)' : ''}</div>
+            <div className="small"><b>Prochain bloc :</b> touche sa couleur{hardPart ? ' (cibles en premier)' : ''}</div>
             <div className="chips" style={{ marginTop: 6 }}>
-              {guide.targetLevels.map((l) => <LevelChip key={l.id} level={l} big onClick={() => newBloc(l.id, label)} />)}
+              {targetLevels.map((l) => <LevelChip key={l.id} level={l} big onClick={() => newBloc(l.id, label)} />)}
             </div>
             <details style={{ marginTop: 6 }}>
               <summary className="small muted">Autre niveau</summary>
               <div className="chips">
-                {scale.levels.filter((l) => !guide.targetLevels.includes(l)).map((l) => <LevelChip key={l.id} level={l} onClick={() => newBloc(l.id, label)} />)}
+                {scale.levels.filter((l) => !targetLevels.includes(l)).map((l) => <LevelChip key={l.id} level={l} onClick={() => newBloc(l.id, label)} />)}
               </div>
             </details>
-            {climb.type === 'limit' && (
+            {hardPart && (
               <input style={{ marginTop: 8, width: '100%' }} value={label} onChange={(e) => setLabel(e.target.value)} placeholder="Nom / repère (optionnel, pour le suivre en projet)" />
             )}
             {projects.length > 0 && (
@@ -346,7 +366,7 @@ function ClimbSummary({ climb, onBack }: { climb: ActiveClimb; onBack: () => voi
   const stats = summarizeBlocs(climb.blocs, climb.scale)
   const elapsed = Math.max(1, Math.round((Date.now() - new Date(climb.startedAt).getTime()) / 60000))
   const [duration, setDuration] = useState(Math.min(elapsed, 240))
-  const [rpe, setRpe] = useState(climb.type === 'limit' ? 8 : climb.type === 'volume' ? 6 : 4)
+  const [rpe, setRpe] = useState(climb.type === 'limit' || climb.type === 'mixed' ? 8 : climb.type === 'volume' ? 6 : 4)
   const [fingerFeel, setFingerFeel] = useState(2)
   const [forearm, setForearm] = useState(climb.type === 'technique' ? 2 : 3)
   const [pain, setPain] = useState<PainReport[]>([])
@@ -364,6 +384,7 @@ function ClimbSummary({ climb, onBack }: { climb: ActiveClimb; onBack: () => voi
       fatigueAfter: Math.min(5, Math.max(1, Math.round(rpe / 2))),
       pain,
       notes: notes || undefined,
+      deload: climb.deload || undefined,
       climbing: {
         sessionType: PLAN_TO_SESSION_TYPE[climb.type],
         plan: climb.type,

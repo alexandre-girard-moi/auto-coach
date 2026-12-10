@@ -16,7 +16,7 @@ export interface ClimbForm {
   forearmFatigue: number
 }
 
-const TYPE_TO_PLAN: Partial<Record<ClimbingSessionType, ClimbPlanType>> = { force: 'limit', volume: 'volume', technique: 'technique' }
+const TYPE_TO_PLAN: Partial<Record<ClimbingSessionType, ClimbPlanType>> = { force: 'limit', mixte: 'mixed', volume: 'volume', technique: 'technique' }
 
 /**
  * Session to store from the manual climbing form. When editing, everything the form does not

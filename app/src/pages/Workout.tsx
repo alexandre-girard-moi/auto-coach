@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { db, getProfile, saveSessionWithSets } from '../db/db'
+import { db, getProfile, saveProfile, saveSessionWithSets } from '../db/db'
 import { HowToCard } from '../components/HowToCard'
 import { PainPicker } from '../components/Form'
 import { PainQuick } from '../components/PainQuick'
@@ -11,7 +11,7 @@ import type { Feel, PainReport, UserProfile, WorkoutStep } from '../domain/types
 import { loadActive, saveActive, type ActiveWorkout } from '../lib/activeWorkout'
 import { beep, keepAwake, onVisible, speak, unlockAudio, vibrate } from '../lib/audio'
 import { planSeconds, READY_SEC } from '../engine/generator'
-import { describeStep, fmtClock, fmtKg } from '../lib/format'
+import { describeStep, fmtClock, fmtKg, fmtWeight } from '../lib/format'
 import { useLiveQuery } from 'dexie-react-hooks'
 
 type TimedPhase = { phase: 'ready' | 'hang' | 'between'; rep: number; endAt: number }
@@ -25,7 +25,15 @@ export default function Workout() {
   const nav = useNavigate()
   const profile = useLiveQuery(getProfile)
   // Exercises already done at least once: the how-to opens automatically for new ones.
-  const known = useLiveQuery(async () => new Set((await db.sets.toArray()).map((s) => s.exerciseId)))
+  // Also the last scale reading per finger exercise and grip, to prefill the reading.
+  const history = useLiveQuery(async () => {
+    const sets = await db.sets.toArray()
+    const lastReading: Record<string, number> = {}
+    for (const s of sets) if (s.assistKg != null) lastReading[`${s.exerciseId}|${s.variant ?? ''}`] = s.assistKg
+    const weighed = (await db.sessions.toArray()).filter((s) => s.bodyweightKg != null).sort((a, b) => b.date.localeCompare(a.date))[0]
+    return { known: new Set(sets.map((s) => s.exerciseId)), lastReading, lastWeight: weighed?.bodyweightKg }
+  })
+  const known = history?.known
   const [aw, setAw] = useState<ActiveWorkout | null>(() => loadActive())
   const [started, setStarted] = useState(false)
   const [finishing, setFinishing] = useState(false)
@@ -51,7 +59,12 @@ export default function Workout() {
 
   const steps = aw.plan.steps
   const done = aw.idx >= steps.length
-  if (done || finishing) return <Summary aw={aw} bw={profile.bodyweightKg} onSaved={() => nav('/')} onBack={() => setFinishing(false)} />
+  if (done || finishing) return <Summary aw={aw} profile={profile} onSaved={() => nav('/')} onBack={() => setFinishing(false)} />
+
+  // Weigh-in before finger work measured with the scale.
+  const fingerScale = profile.equipment.includes('scale') && steps.some((s) => s.kind === 'work' && EXERCISE_BY_ID[s.exerciseId]?.loadable && s.mode === 'time')
+  const bw = aw.bodyweightKg ?? history!.lastWeight ?? profile.bodyweightKg
+  const setBw = (v: number) => update((w) => ({ ...w, bodyweightKg: Math.round(v * 10) / 10 }))
 
   if (!started) {
     return (
@@ -61,6 +74,22 @@ export default function Workout() {
         <ul className="reasons">
           {aw.plan.notes.map((n, i) => <li key={i}>{n}</li>)}
         </ul>
+        {fingerScale && (
+          <div className="card">
+            <div className="small"><b>Poids du jour</b> : monte sur la balance, bras relâchés. Les charges doigts de la séance en dépendent.</div>
+            <div className="stepper">
+              <button onClick={() => setBw(bw - 0.5)}>−</button>
+              <div className="val">{fmtWeight(bw)}</div>
+              <button onClick={() => setBw(bw + 0.5)}>+</button>
+            </div>
+            {aw.bodyweightKg == null && <button className="btn-ghost small" style={{ width: '100%' }} onClick={() => setBw(bw)}>✓ C’est mon poids</button>}
+            {Math.abs(bw - profile.bodyweightKg) > 1 && (
+              <button className="btn-ghost small" style={{ width: '100%' }} onClick={() => void saveProfile({ ...profile, bodyweightKg: Math.round(bw * 10) / 10 })}>
+                Mettre à jour ton profil ({fmtWeight(profile.bodyweightKg)} → {fmtWeight(bw)}) ?
+              </button>
+            )}
+          </div>
+        )}
         <div className="info">
           Mode mains libres : le minuteur enchaîne tout seul, une voix annonce chaque exercice. Pour les séries en
           répétitions, appuie juste sur « Série faite ». Pose ton téléphone, monte le son.
@@ -72,6 +101,7 @@ export default function Workout() {
             unlockAudio()
             // Speaking inside the tap unlocks speech synthesis on iOS.
             if (profile.voice) speak(aw.idx > 0 ? 'On reprend' : 'C’est parti', { priority: true })
+            if (fingerScale && aw.bodyweightKg == null) setBw(bw)
             setStarted(true)
           }}
         >
@@ -82,7 +112,7 @@ export default function Workout() {
     )
   }
 
-  return <Player aw={aw} profile={profile} known={known} update={update} onFinish={() => setFinishing(true)} />
+  return <Player aw={aw} profile={profile} known={known} lastReading={history!.lastReading} update={update} onFinish={() => setFinishing(true)} />
 }
 
 /** Main strength set in reps whose reps-in-reserve drive the load progression. */
@@ -108,16 +138,20 @@ function Player({
   aw,
   profile,
   known,
+  lastReading,
   update,
   onFinish,
 }: {
   aw: ActiveWorkout
   profile: UserProfile
   known: Set<string>
+  lastReading: Record<string, number>
   update: (fn: (w: ActiveWorkout) => ActiveWorkout) => void
   onFinish: () => void
 }) {
   const step = effectiveStep(aw, aw.idx)
+  // Bodyweight of the day when weighed, else the profile's.
+  const bw = aw.bodyweightKg ?? profile.bodyweightKg
   const [now, setNow] = useState(Date.now())
   const [restEnd, setRestEnd] = useState<number | null>(null)
   const [timed, setTimed] = useState<TimedPhase | null>(null)
@@ -166,7 +200,7 @@ function Player({
       const upcoming = ni >= 0 ? aw.plan.steps[ni] : null
       setShowHow(false)
       setRestHow(upcoming?.kind === 'work' && isNew(upcoming.exerciseId, upcoming.setNumber))
-      const n = ni >= 0 ? describeStep(effectiveStep(aw, ni), profile.bodyweightKg) : null
+      const n = ni >= 0 ? describeStep(effectiveStep(aw, ni), bw) : null
       const nStep = ni >= 0 ? aw.plan.steps[ni] : null
       const isFiller = nStep?.kind === 'work' && nStep.filler
       say(
@@ -184,7 +218,7 @@ function Player({
       setReps(step.target)
       setAssist('')
       setPendingRir(null)
-      const d = describeStep(step, profile.bodyweightKg)
+      const d = describeStep(step, bw)
       const cues = fresh ? EXERCISE_BY_ID[step.exerciseId]?.cues.slice(0, 2) ?? [] : []
       say([fresh ? 'Nouvel exercice : ' + d.speech : d.speech, ...cues].join('. '))
       const ready = fresh ? READY_NEW_SEC : READY_SEC
@@ -194,7 +228,7 @@ function Player({
       const box = (EXERCISE_BY_ID[step.exerciseId]?.workSec ?? 30) + 5 + (fresh ? READY_NEW_SEC : 0)
       setFillerEnd(step.filler && step.mode === 'reps' ? resume?.fillerEnd ?? Date.now() + box * 1000 : null)
     }
-  }, [aw, step, say, profile.bodyweightKg, isNew])
+  }, [aw, step, say, bw, isNew])
 
   // Persist the running countdown so a reload resumes it.
   useEffect(() => {
@@ -216,9 +250,9 @@ function Player({
     if (step.kind === 'rest') {
       const left = Math.max(0, Math.round(((restEnd ?? Date.now()) - Date.now()) / 1000))
       const ni = nextWork(aw, aw.idx + 1)
-      say(`Repos, encore ${left} secondes.${ni >= 0 ? ` Ensuite : ${describeStep(effectiveStep(aw, ni), profile.bodyweightKg).title}.` : ''}`, true)
+      say(`Repos, encore ${left} secondes.${ni >= 0 ? ` Ensuite : ${describeStep(effectiveStep(aw, ni), bw).title}.` : ''}`, true)
     } else {
-      say(describeStep(step, profile.bodyweightKg).speech, true)
+      say(describeStep(step, bw).speech, true)
     }
   }
   useEffect(
@@ -252,7 +286,7 @@ function Player({
     (extra: Partial<ActiveWorkout['logs'][number]> = {}) => {
       if (step.kind !== 'work') return undefined
       const assistKg = assist !== '' ? Number(assist.replace(',', '.')) : undefined
-      const fingerLoad = assistKg != null && !Number.isNaN(assistKg) ? Math.round((profile.bodyweightKg - assistKg) * 10) / 10 : undefined
+      const fingerLoad = assistKg != null && !Number.isNaN(assistKg) ? Math.round((bw - assistKg) * 10) / 10 : undefined
       return {
         exerciseId: step.exerciseId,
         setNumber: step.setNumber,
@@ -267,7 +301,7 @@ function Player({
         ...extra,
       }
     },
-    [step, reps, assist, profile.bodyweightKg, pendingRir],
+    [step, reps, assist, bw, pendingRir],
   )
 
   // --- rest countdown ---
@@ -278,7 +312,7 @@ function Player({
     if (cued.current.idx !== aw.idx) cued.current = { idx: aw.idx }
     if (left <= 10 && left > 3 && !cued.current.ten && step.sec > 25 && ni >= 0) {
       cued.current.ten = true
-      say(`Dans 10 secondes : ${describeStep(effectiveStep(aw, ni), profile.bodyweightKg).speech}`)
+      say(`Dans 10 secondes : ${describeStep(effectiveStep(aw, ni), bw).speech}`)
     }
     if (left <= 3 && left > 0 && Math.abs(left - Math.round(left)) < 0.11) bip(660, 120)
     if (left <= 0) {
@@ -286,7 +320,7 @@ function Player({
       vibrate(300)
       advance()
     }
-  }, [now, restEnd, step, paused, aw, advance, bip, say, profile.bodyweightKg])
+  }, [now, restEnd, step, paused, aw, advance, bip, say, bw])
 
   // --- filler time box ---
   useEffect(() => {
@@ -403,10 +437,26 @@ function Player({
       logs[scaleIdx] = {
         ...logs[scaleIdx],
         assistKg: ok ? kg : undefined,
-        loadKg: ok ? Math.round((profile.bodyweightKg - kg) * 10) / 10 : undefined,
+        loadKg: ok ? Math.round((bw - kg) * 10) / 10 : undefined,
       }
       return { ...w, logs }
     })
+  }
+  // Prefilled reading: previous set of this grip in the session, else the target reading,
+  // else the last stored reading. Nothing is recorded until the user confirms or adjusts it.
+  const scaleGuess = (() => {
+    if (!scaleLog) return undefined
+    const v = scaleLog.variant ?? ''
+    const same = (l: { exerciseId: string; variant?: string }) => l.exerciseId === scaleLog.exerciseId && (l.variant ?? '') === v
+    const prev = aw.logs.slice(0, scaleIdx).reverse().find((l) => same(l) && l.assistKg != null)
+    if (prev) return prev.assistKg!
+    const planned = aw.plan.steps.find((s) => s.kind === 'work' && same(s) && s.setNumber === scaleLog.setNumber)
+    if (planned?.kind === 'work' && planned.loadKg != null) return Math.max(0, Math.round((bw - planned.loadKg) * 2) / 2)
+    return lastReading[`${scaleLog.exerciseId}|${v}`] ?? Math.round(bw / 2)
+  })()
+  const setScaleNum = (kg: number) => {
+    setScaleEdit(null)
+    setScale(String(Math.max(0, Math.round(kg * 10) / 10)))
   }
 
   const changeLoad = (delta: number) => {
@@ -423,7 +473,7 @@ function Player({
 
   const remainingSec = planSeconds(aw.plan.steps.slice(aw.idx), EXERCISE_BY_ID)
   const ni = nextWork(aw, aw.idx + (step.kind === 'rest' ? 1 : 1))
-  const nextDesc = ni >= 0 ? describeStep(effectiveStep(aw, ni), profile.bodyweightKg) : null
+  const nextDesc = ni >= 0 ? describeStep(effectiveStep(aw, ni), bw) : null
   const nextIsFiller = ni >= 0 && aw.plan.steps[ni].kind === 'work' && (aw.plan.steps[ni] as { filler?: boolean }).filler
 
   // "J'ai mal": the zone is recorded, remaining steps loading it are removed.
@@ -445,7 +495,7 @@ function Player({
     })
   }
 
-  const d = step.kind === 'work' ? describeStep(step, profile.bodyweightKg) : null
+  const d = step.kind === 'work' ? describeStep(step, bw) : null
   const pausedLeft = paused != null ? paused / 1000 : null
 
   return (
@@ -475,11 +525,22 @@ function Player({
           <div className="big-timer">{fmtClock(pausedLeft ?? ((restEnd ?? now) - now) / 1000)}</div>
           {askScale && scaleLog && (
             <div className="card">
+              <div className="small muted">
+                {scaleLog.exerciseId === 'finger-test' ? 'Lecture la plus basse de la balance pendant le test' : 'Lecture de la balance pendant la série'}
+                {scaleLog.variant ? ` · ${scaleLog.variant}` : ''}
+              </div>
+              <div className="stepper">
+                <button onClick={() => setScaleNum((scaleLog.assistKg ?? scaleGuess ?? 0) - 1)}>−1</button>
+                <button onClick={() => setScaleNum((scaleLog.assistKg ?? scaleGuess ?? 0) - 0.5)}>−½</button>
+                <div className="val" style={{ opacity: scaleLog.assistKg == null ? 0.5 : 1 }}>{fmtWeight(scaleLog.assistKg ?? scaleGuess ?? 0)}</div>
+                <button onClick={() => setScaleNum((scaleLog.assistKg ?? scaleGuess ?? 0) + 0.5)}>+½</button>
+                <button onClick={() => setScaleNum((scaleLog.assistKg ?? scaleGuess ?? 0) + 1)}>+1</button>
+              </div>
+              {scaleLog.assistKg == null && scaleGuess != null && (
+                <button className="btn-primary" style={{ width: '100%' }} onClick={() => setScaleNum(scaleGuess)}>✓ C’est ma lecture</button>
+              )}
               <label className="field">
-                <span className="small muted">
-                  {scaleLog.exerciseId === 'finger-test' ? 'Lecture la plus basse de la balance pendant le test (kg)' : 'Lecture de la balance pendant la série (kg) – optionnel'}
-                  {scaleLog.variant ? ` · ${scaleLog.variant}` : ''}
-                </span>
+                <span className="small muted">ou tape-la</span>
                 <input
                   inputMode="decimal"
                   placeholder="ex. 42"
@@ -543,6 +604,9 @@ function Player({
           </div>
           {step.levelLabel && <div className="badge" style={{ alignSelf: 'center' }}>Version : {step.levelLabel}</div>}
           {step.note && <div className="warn" style={{ textAlign: 'center' }}>{step.note}</div>}
+          {profile.pentaGrip && FINGER_TIMED.includes(step.exerciseId) && step.setNumber > 0 && (
+            <div className="muted small" style={{ textAlign: 'center' }}>Prise : {profile.pentaGrip}</div>
+          )}
 
           {step.mode === 'time' ? (
             <>
@@ -562,7 +626,7 @@ function Player({
               {ex?.loadable && (
                 <label className="field">
                   <span>
-                    Balance sous les pieds (kg) – optionnel{step.loadKg != null && `, cible ≈ ${Math.round((profile.bodyweightKg - step.loadKg) * 10) / 10} kg`}
+                    Balance sous les pieds (kg) – optionnel{step.loadKg != null && `, cible ≈ ${Math.round((bw - step.loadKg) * 10) / 10} kg`}
                   </span>
                   <input inputMode="decimal" value={assist} onChange={(e) => setAssist(e.target.value)} placeholder="ex. 42" />
                 </label>
@@ -621,7 +685,11 @@ function Player({
   )
 }
 
-function Summary({ aw, bw, onSaved, onBack }: { aw: ActiveWorkout; bw: number; onSaved: () => void; onBack: () => void }) {
+function Summary({ aw, profile, onSaved, onBack }: { aw: ActiveWorkout; profile: UserProfile; onSaved: () => void; onBack: () => void }) {
+  const bw = aw.bodyweightKg ?? profile.bodyweightKg
+  // Penta grip asked once, at the first measured finger session: recalled at every test and max hang.
+  const fingerDone = aw.logs.some((l) => !l.skipped && l.setNumber > 0 && FINGER_TIMED.includes(l.exerciseId))
+  const [grip, setGrip] = useState('')
   const elapsed = Math.max(1, Math.round((Date.now() - new Date(aw.startedAt).getTime()) / 60000))
   const [duration, setDuration] = useState(Math.min(elapsed, 180))
   const [rpe, setRpe] = useState(aw.plan.focus === 'lightFingers' || aw.plan.focus === 'activeRecovery' ? 3 : 7)
@@ -657,6 +725,8 @@ function Summary({ aw, bw, onSaved, onBack }: { aw: ActiveWorkout; bw: number; o
         pain,
         notes: notes || undefined,
         preClimb: aw.plan.kind === 'preClimb' || undefined,
+        bodyweightKg: aw.bodyweightKg,
+        deload: aw.plan.deload || undefined,
       },
       // warm-up sets (setNumber 0) are not stored: they would distort progression
       aw.logs
@@ -668,6 +738,16 @@ function Summary({ aw, bw, onSaved, onBack }: { aw: ActiveWorkout; bw: number; o
         .filter((l) => l.setNumber > 0)
         .map((l) => ({ ...l, feel: feels[l.exerciseId] ?? 'ok' })),
     )
+    // A scale reading entered: the scale is part of the equipment. Grip remembered.
+    const read = aw.logs.some((l) => l.assistKg != null) || Object.values(testScale).some((v) => v !== '')
+    const g = grip.trim()
+    if ((read && !profile.equipment.includes('scale')) || (g && !profile.pentaGrip)) {
+      await saveProfile({
+        ...profile,
+        equipment: read && !profile.equipment.includes('scale') ? [...profile.equipment, 'scale'] : profile.equipment,
+        pentaGrip: profile.pentaGrip ?? (g || undefined),
+      })
+    }
     saveActive(null)
     onSaved()
   }
@@ -698,6 +778,12 @@ function Summary({ aw, bw, onSaved, onBack }: { aw: ActiveWorkout; bw: number; o
             </label>
           ))}
         </div>
+      )}
+      {fingerDone && !profile.pentaGrip && (
+        <label className="field">
+          <span>Ta prise sur le Penta (l’app te la rappellera à chaque séance)</span>
+          <input value={grip} onChange={(e) => setGrip(e.target.value)} placeholder="ex. réglette 20 mm, trou du milieu" />
+        </label>
       )}
       {doneExercises.length > 0 && (
         <div className="card">

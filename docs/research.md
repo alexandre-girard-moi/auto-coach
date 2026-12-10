@@ -33,6 +33,15 @@ Items marked **[consensus]** are coaching consensus, not backed by a specific tr
 - Weighted pull-up, double progression: 3–5 reps. When every set reaches 5 reps at RIR ≥ 1, add 1.25–2.5 kg and drop back to 3 reps. Stalled 3 sessions: cut load 5–10%.
 - No-hang: +2–5% when the criteria are met, at most +5% per week.
 - Deload every 4–6 weeks, or on lasting finger pain: volume −40–50% for 1 week.
+- How the app applies it: the cycle counts active weeks (10 days or more without a strength session reset it, the break was the deload). Planned deload in week 5, pushed to week 6 when pull-up and finger loads are still rising and nothing was declared too hard in 14 days. At least 21 days between two deloads. Other triggers: the last 2 pull-up sessions > 5 % below the best of the last 8 weeks (bodyweight of the day when weighed), "too hard" on the last 2 max finger sessions, fingers rated 4/5 or more after 2 climbs in 14 days.
+- During a deload: max hangs only (no test, no repeaters), 3 sets at −10 %; no pre-climb block; climbing is volume; light no-hang one set less.
+- Weighted pull-ups: the load drops 10 % after 3 stalled sessions at the same load (not 2).
+- Finger loads are bodyweight − scale reading: the session starts with a weigh-in (a 1.5 kg error is ~4 %, more than the +3 % step). The first test comes at the 3rd finger session, after 2 sessions of max hangs to learn the device; the Penta grip is stored and recalled.
+- Relative strength (load / bodyweight) is the variable linked to climbing level (Baláš 2012, Giles 2006): Stats shows fingers and pull-up 1RM as % of bodyweight.
+
+## Weekly climbing structure (added 2026-12)
+- Climbing close to the limit is the most specific stimulus for grade progress (Saeterbakken 2024). With 2 climbs a week the second hard session is "mixed": 35–40 min of limit attempts (3 min rests), then 20 min of volume one level lower (90 s rests). Volume only < 60 h after a limit session, after 2 hard sessions in 7 calendar days, or in a deload week. No pre-climb finger block on a mixed day (finger exposure cap).
+- Level: the app never raises the level by itself. It proposes the next level after 5 sends above the level over 3 sessions in 8 weeks (since the level was last set), and proposes one level down after 3 guided limit sessions without a send at the level. Font limit targets: level and level +1. Volume: 12–15 boulders; no full rest after a flash in volume or technique.
 
 ## Load model
 - Session-RPE (Foster): load = RPE × minutes (https://www.ncbi.nlm.nih.gov/pmc/articles/PMC5673663/).

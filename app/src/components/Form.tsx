@@ -120,7 +120,7 @@ export function LevelPicker({ profile, onChange }: { profile: UserProfile; onCha
       <span>Ta salle (cotation)</span>
       <div className="chips">
         {SCALES.map((s) => (
-          <button key={s.id} className={`chip ${s.id === scale.id ? 'on' : ''}`} onClick={() => onChange({ gradeScale: s.id, currentLevel: s.levels[Math.floor(s.levels.length / 2)].id })}>
+          <button key={s.id} className={`chip ${s.id === scale.id ? 'on' : ''}`} onClick={() => onChange({ gradeScale: s.id, currentLevel: s.levels[Math.floor(s.levels.length / 2)].id, levelSetAt: new Date().toISOString() })}>
             {s.name}
           </button>
         ))}
@@ -131,14 +131,15 @@ export function LevelPicker({ profile, onChange }: { profile: UserProfile; onCha
           <button
             key={l.id}
             className="chip"
-            onClick={() => onChange({ currentLevel: l.id, climbingLevel: l.font })}
+            onClick={() => onChange({ currentLevel: l.id, climbingLevel: l.font, levelSetAt: new Date().toISOString() })}
             style={{ background: l.color, color: light(l.color) ? '#222' : '#fff', border: profile.currentLevel === l.id ? '3px solid var(--accent, #e07a3f)' : '1px solid #ccc', fontWeight: 700 }}
           >
             {l.label}
           </button>
         ))}
       </div>
-      {scale.id !== 'font' && <span className="muted small">≈ {scale.levels.find((l) => l.id === profile.currentLevel)?.font} en cotation Fontainebleau. Le coach remonte ton niveau tout seul quand tu réussis 3 blocs de la couleur au-dessus.</span>}
+      {scale.id !== 'font' && <span className="muted small">≈ {scale.levels.find((l) => l.id === profile.currentLevel)?.font} en cotation Fontainebleau.</span>}
+      <span className="muted small">Le coach te propose de monter d’un niveau quand tu réussis 5 blocs au-dessus sur 3 séances, ou de baisser les cibles après 3 séances dures sans réussite. Tu valides d’un geste.</span>
     </div>
   )
 }

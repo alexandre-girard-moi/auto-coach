@@ -12,6 +12,9 @@ export const fmtDate = (d: string | Date, opts: Intl.DateTimeFormatOptions = { w
 
 export const fmtTime = (d: string | Date) => new Date(d).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })
 
+/** Plain weight (bodyweight, scale reading). */
+export const fmtWeight = (kg: number) => `${String(Math.round(kg * 10) / 10).replace('.', ',')} kg`
+
 export const fmtKg = (kg?: number) => (kg == null ? '' : `${kg > 0 ? '+' : ''}${String(kg).replace('.', ',')} kg`)
 
 /** Local ISO string for <input type="datetime-local">. */

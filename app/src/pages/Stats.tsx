@@ -3,7 +3,7 @@ import { Bar, BarChart, CartesianGrid, Legend, Line, LineChart, ResponsiveContai
 import { sessionLoad } from '../engine/load'
 import { levelIndex, scaleById } from '../data/grades'
 import { effectiveLevel } from '../engine/climbing'
-import { estimateAdded1RM, exerciseHistory } from '../engine/progression'
+import { estimateAdded1RM, exerciseHistory, fingerReference, MAXHANG_PCT } from '../engine/progression'
 import { useEngineInput } from '../hooks/useEngine'
 import { KIND_COLOR, KIND_LABEL, sessionKind, type Kind } from '../lib/format'
 
@@ -71,13 +71,43 @@ export default function Stats() {
         w['lv_' + b.level] = ((w['lv_' + b.level] as number) ?? 0) + 1
       }
     }
+    // Relative strength (% of bodyweight, with the bodyweight weighed that day when known).
+    const GRIP = '4 doigts semi-arqué'
+    const since = now.getTime() - WEEKS * 7 * 86400000
+    const bwOf = (sessionId: number) => input.sessions.find((x) => x.id === sessionId)?.bodyweightKg ?? bw
+    const pct = (v: number) => Math.round(v * 1000) / 10
+    const relRows = new Map<string, { t: number; date: string; doigts?: number; traction?: number }>()
+    const rel = (date: string) => {
+      const k = new Date(date).toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit' })
+      const row = relRows.get(k) ?? { t: new Date(date).getTime(), date: k }
+      relRows.set(k, row)
+      return row
+    }
+    for (const [id, f] of [['finger-test', 1], ['max-nohang', 1 / MAXHANG_PCT]] as const) {
+      for (const h of exerciseHistory(input, id)) {
+        if (new Date(h.date).getTime() < since) continue
+        const loads = h.sets.filter((s) => (s.variant ?? GRIP) === GRIP && s.loadKg != null).map((s) => s.loadKg!)
+        if (!loads.length) continue
+        const row = rel(h.date)
+        row.doigts = Math.max(row.doigts ?? 0, pct((Math.max(...loads) * f) / bwOf(h.sessionId)))
+      }
+    }
+    for (const h of exerciseHistory(input, 'weighted-pullup')) {
+      if (new Date(h.date).getTime() < since) continue
+      const b = bwOf(h.sessionId)
+      rel(h.date).traction = pct((b + Math.max(...h.sets.map((s) => estimateAdded1RM(b, s.loadKg ?? 0, s.reps ?? 0, s.rir ?? 1)))) / b)
+    }
+    const relativeRows = [...relRows.values()].sort((a, b) => a.t - b.t)
+    const ref = fingerReference({ ...input, now })?.[GRIP]
+    const lastPull = [...relativeRows].reverse().find((r) => r.traction != null)?.traction
+    const relative = { fingers: ref != null ? pct(ref / bw) : undefined, pull: lastPull, rows: relativeRows }
     const climbLevels = scale.levels.filter((l) => sentLevels.has(l.id))
     const level = effectiveLevel({ ...input, now })
     const total = input.sessions.filter((s) => !s.planned).length
     const last4 = weeks.slice(-4)
     const avgPerWeek = last4.reduce((t, w) => t + KINDS.reduce((a, k) => a + (w[k] as number), 0), 0) / 4
     const activeWeeks = weeks.filter((w) => KINDS.some((k) => (w[k] as number) > 0)).length
-    return { climbLevels, level, hardest: hardestIdx >= 0 ? scale.levels[hardestIdx] : undefined, weeks, pull, nohangRows: [...nohangByDate.values()], nohangVariants, total, avgPerWeek, activeWeeks }
+    return { relative, climbLevels, level, hardest: hardestIdx >= 0 ? scale.levels[hardestIdx] : undefined, weeks, pull, nohangRows: [...nohangByDate.values()], nohangVariants, total, avgPerWeek, activeWeeks }
   }, [input])
 
   if (!data) return <p className="muted">Chargement…</p>
@@ -116,6 +146,30 @@ export default function Stats() {
           </div>
         )}
         <p className="muted small">Blocs réussis par semaine et par couleur.</p>
+      </div>
+
+      <div className="card">
+        <h2>Force relative (% du poids de corps)</h2>
+        <p className="small">
+          Doigts (4 doigts semi-arqué) : <b>{data.relative.fingers != null ? `${String(data.relative.fingers).replace('.', ',')} %` : '–'}</b>
+          {' · '}Traction 1RM : <b>{data.relative.pull != null ? `${String(data.relative.pull).replace('.', ',')} %` : '–'}</b>
+        </p>
+        {data.relative.rows.length >= 2 && (
+          <div className="chart-wrap" style={{ height: 180 }}>
+            <ResponsiveContainer>
+              <LineChart data={data.relative.rows} margin={{ top: 8, right: 8, left: -20, bottom: 0 }}>
+                <CartesianGrid stroke="var(--border)" vertical={false} />
+                <XAxis dataKey="date" tick={axis} />
+                <YAxis tick={axis} unit=" %" width={60} domain={['auto', 'auto']} />
+                <Tooltip {...tooltip} />
+                <Legend wrapperStyle={{ fontSize: 12 }} />
+                <Line name="Doigts" dataKey="doigts" stroke="var(--c-light)" strokeWidth={2} dot={{ r: 3 }} connectNulls />
+                <Line name="Traction" dataKey="traction" stroke="var(--c-max)" strokeWidth={2} dot={{ r: 3 }} connectNulls />
+              </LineChart>
+            </ResponsiveContainer>
+          </div>
+        )}
+        <p className="muted small">La force rapportée au poids est ce qui compte en escalade (Baláš 2012). Doigts : ton test, ou tes suspensions max ÷ 0,85. Tendance sur {WEEKS} semaines.</p>
       </div>
 
       <div className="card">

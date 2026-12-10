@@ -5,6 +5,7 @@ import { DEFAULT_RULES } from '../data/rules'
 import type { ActivitySession, ExerciseSet, PlannedClimb } from '../domain/types'
 import { dayKey } from './context'
 import { recommend } from './recommend'
+import { PLAN_TO_SESSION_TYPE } from './climbing'
 
 // Simulate a user who follows every recommendation, climbing Tue + Sat (planned the day before).
 it('6-week simulation stays balanced and safe', () => {
@@ -67,10 +68,10 @@ it('auto climbing days: about 2 climbs a week, never right after heavy work', ()
     if (r.focus === 'climbing') {
       const t = r.climb!.type
       types.push(t)
-      sessions.push({ id: id++, date: now.toISOString(), type: 'climbing', durationMin: 110, rpe: t === 'limit' ? 8 : t === 'volume' ? 6 : 4, pain: [], climbing: { sessionType: t === 'limit' ? 'force' : t, plan: t, fingerFeel: 2, forearmFatigue: 3, warmupIncluded: true } })
+      sessions.push({ id: id++, date: now.toISOString(), type: 'climbing', durationMin: 110, rpe: t === 'limit' ? 8 : t === 'volume' ? 6 : 4, pain: [], climbing: { sessionType: PLAN_TO_SESSION_TYPE[t], plan: t, fingerFeel: 2, forearmFatigue: 3, warmupIncluded: true } })
     } else if (r.plan) {
       const sid = id++
-      sessions.push({ id: sid, date: now.toISOString(), type: r.focus === 'lightFingers' ? 'fingersLight' : 'training', focus: r.focus, durationMin: r.plan.estimatedMin, rpe: r.focus === 'lightFingers' || r.focus === 'activeRecovery' ? 3 : 8, pain: [] })
+      sessions.push({ id: sid, date: now.toISOString(), type: r.focus === 'lightFingers' ? 'fingersLight' : 'training', focus: r.focus, durationMin: r.plan.estimatedMin, rpe: r.focus === 'lightFingers' || r.focus === 'activeRecovery' ? 3 : 8, pain: [], deload: r.plan.deload })
       for (const s of r.plan.steps) if (s.kind === 'work' && s.setNumber > 0)
         sets.push({ sessionId: sid, exerciseId: s.exerciseId, setNumber: s.setNumber, reps: s.mode === 'reps' ? 5 : s.repeats, durationSec: s.mode === 'time' ? s.target : undefined, loadKg: s.loadKg, variant: s.variant, plannedSets: s.totalSets })
     }
@@ -81,7 +82,9 @@ it('auto climbing days: about 2 climbs a week, never right after heavy work', ()
   expect(count('climbing')).toBeGreaterThanOrEqual(10)
   expect(count('climbing')).toBeLessThanOrEqual(14)
   expect(count('maxStrength') + count('power')).toBeGreaterThanOrEqual(8)
-  expect(types.filter((t) => t === 'limit').length).toBeGreaterThanOrEqual(5)
+  // Two hard sessions a week: limit, then mixed (limit attempts + volume) a few days later.
+  expect(types.filter((t) => t === 'limit').length).toBeGreaterThanOrEqual(4)
+  expect(types.filter((t) => t === 'limit' || t === 'mixed').length).toBeGreaterThanOrEqual(9)
   foci.forEach((f, i) => {
     if (f === 'climbing') expect(['maxStrength', 'power']).not.toContain(foci[i - 1])
     if (f === 'climbing') expect(foci[i - 1]).not.toBe('climbing')

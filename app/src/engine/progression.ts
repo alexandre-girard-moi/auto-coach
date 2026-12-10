@@ -154,15 +154,12 @@ function suggestWeightedPullup(ex: Exercise, input: EngineInput, hist: SessionPe
   if (sessionFeel(last) === 'hard') return { target: ex.targetMin, loadKg: L, note: `Jugé trop dur la dernière fois : on reste à ${L} kg.` }
 
   if (failed) {
-    // Stalled twice in a row at this load -> back off 10%.
-    const prev = hist[1]
-    const prevFailed =
-      prev &&
-      (mode(prev.sets.map((s) => s.loadKg ?? 0)) ?? 0) === L &&
-      prev.sets.some((s) => (s.reps ?? 0) < ex.targetMin || (s.rir ?? 1) <= 0)
-    if (prevFailed) {
+    // Stalled 3 sessions in a row at this load -> back off 10% (docs/research.md).
+    const failedAt = (h?: SessionPerf) =>
+      !!h && (mode(h.sets.map((s) => s.loadKg ?? 0)) ?? 0) === L && h.sets.some((s) => (s.reps ?? 0) < ex.targetMin || (s.rir ?? 1) <= 0)
+    if (failedAt(hist[1]) && failedAt(hist[2])) {
       const nl = Math.max(0, roundTo(L * 0.9, 1.25))
-      return { target: ex.targetMax, loadKg: nl, note: `Deux séances difficiles à ${L} kg : on redescend à ${nl} kg pour reconstruire.` }
+      return { target: ex.targetMax, loadKg: nl, note: `Trois séances difficiles à ${L} kg : on redescend à ${nl} kg pour reconstruire.` }
     }
     return { target: ex.targetMin, loadKg: L, note: `Charge maintenue à ${L} kg : vise ${ex.targetMin} reps propres.` }
   }

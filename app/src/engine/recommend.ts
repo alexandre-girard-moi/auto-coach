@@ -164,7 +164,8 @@ export function recommend(rawInput: EngineInput, forcedFocus?: Focus, opts: Reco
     else if (trainedToday) blocked = 'séance de prépa déjà faite aujourd’hui'
     else if (daysSince(input, (f, _t, s) => (f === 'maxStrength' || f === 'power') && !s.preClimb) < 1.25) blocked = 'séance de force hier : tu grimperas mieux après un jour de récupération'
     // Grimper is the priority activity for bouldering performance (Saeterbakken 2024).
-    const score = 55 + climbDeficit * 15 + Math.min(daysClimb === Infinity ? 7 : daysClimb, 7) * 5
+    // 3 days or more since the last climb: climbing goes ahead of strength work.
+    const score = 55 + climbDeficit * 15 + Math.min(daysClimb === Infinity ? 7 : daysClimb, 7) * 5 + (daysClimb >= 3 ? 40 : 0)
     push('climbing', score, r, blocked)
   }
 

@@ -9,6 +9,9 @@ import { dayKey } from '../engine/context'
 import { computeRecovery } from '../engine/recovery'
 import { useEngineInput } from '../hooks/useEngine'
 import { loadClimb, saveClimb, startClimb, type ActiveClimb } from '../lib/activeClimb'
+import { loadActive, saveActive, startWorkout } from '../lib/activeWorkout'
+import { preClimbOption } from '../engine/recommend'
+import type { WorkoutPlan } from '../domain/types'
 import { beep, keepAwake, onVisible, speak, unlockAudio, vibrate } from '../lib/audio'
 import { fmtClock } from '../lib/format'
 import { ChipPicker, PainPicker, range } from '../components/Form'
@@ -105,6 +108,8 @@ function ClimbPlayer({ climb, update, profile }: { climb: ActiveClimb; update: (
   const [wakeFail, setWakeFail] = useState(false)
   const [painOpen, setPainOpen] = useState(false)
   const [painMsg, setPainMsg] = useState<string | null>(null)
+  // Pre-climb finger block offered at the end of the warm-up (limit sessions only).
+  const [offer, setOffer] = useState<WorkoutPlan | null>(null)
 
   // Screen wake lock for the whole session, re-acquired when coming back to the app.
   useEffect(() => {
@@ -244,10 +249,77 @@ function ClimbPlayer({ climb, update, profile }: { climb: ActiveClimb; update: (
           <div className="phase">Échauffement</div>
           <ol className="card">{guide.warmup.map((w, i) => <li key={i} style={{ marginBottom: 6 }}>{w}</li>)}</ol>
           <p className="muted small">L’échauffement prépare les tendons à la charge (les poulies se tendent progressivement) : ne le saute pas.</p>
-          <button className="btn-primary btn-big" onClick={() => { unlockAudio(); update((c) => ({ ...c, phase: 'main', mainStartedAt: new Date().toISOString() })) }}>
-            Échauffement fini
-          </button>
+          {offer ? (
+            <div className="card accent">
+              <b>3 suspensions max maintenant ? (~{offer.estimatedMin} min)</b>
+              <p className="small">
+                Tes doigts sont frais et tu es échauffé : c’est le meilleur moment pour la force doigts, avant les essais durs.
+                {' '}{offer.notes.filter((n) => !n.startsWith('À faire après')).join(' ')}
+              </p>
+              <p className="small muted">Ensuite tu reviens ici automatiquement : 10–15 min de transition sur blocs faciles, puis tes blocs max.</p>
+              <button
+                className="btn-primary btn-big"
+                style={{ width: '100%' }}
+                onClick={() => {
+                  unlockAudio()
+                  startWorkout(offer)
+                  update((c) => ({ ...c, phase: 'hangs', hangsStartedAt: new Date().toISOString(), restEnd: null }))
+                  nav('/workout')
+                }}
+              >
+                Oui, on y va
+              </button>
+              <button style={{ width: '100%', marginTop: 6 }} onClick={() => { setOffer(null); update((c) => ({ ...c, phase: 'main', mainStartedAt: new Date().toISOString() })) }}>
+                Pas aujourd’hui
+              </button>
+            </div>
+          ) : (
+            <button
+              className="btn-primary btn-big"
+              onClick={() => {
+                unlockAudio()
+                // Never offered when another workout is already running (it would be replaced).
+                const opt = climb.type === 'limit' && !loadActive() ? preClimbOption({ ...input, now: new Date() }) : undefined
+                if (opt) {
+                  setOffer(opt)
+                  say('Échauffement fini. Tu fais tes 3 suspensions maintenant ?', true)
+                } else update((c) => ({ ...c, phase: 'main', mainStartedAt: new Date().toISOString() }))
+              }}
+            >
+              Échauffement fini
+            </button>
+          )}
           <button className="btn-ghost" onClick={() => { saveClimb(null); nav('/') }}>Abandonner</button>
+        </div>
+      </div>
+    )
+  }
+
+  if (climb.phase === 'hangs') {
+    const hanging = loadActive()
+    return (
+      <div className="player">
+        {top}
+        <div className="player-main">
+          <div className="phase">Suspensions avant de grimper</div>
+          {hanging ? (
+            <>
+              <p className="small">Ta séance de suspensions est en cours. Une fois finie, tu reviens ici pour tes blocs.</p>
+              <button className="btn-primary btn-big" onClick={() => nav('/workout')}>Reprendre les suspensions</button>
+            </>
+          ) : (
+            <p className="small">Suspensions terminées.</p>
+          )}
+          <button
+            className={hanging ? 'btn-ghost' : 'btn-primary btn-big'}
+            onClick={() => {
+              // Dropping the hangs discards the unsaved finger workout, so it cannot resurface later.
+              if (hanging) saveActive(null)
+              update((c) => ({ ...c, phase: 'main', mainStartedAt: new Date().toISOString(), hangsMin: c.hangsStartedAt ? Math.round((Date.now() - new Date(c.hangsStartedAt).getTime()) / 60000) : undefined }))
+            }}
+          >
+            {hanging ? 'Laisser tomber les suspensions, aller aux blocs' : 'Aller aux blocs'}
+          </button>
         </div>
       </div>
     )
@@ -270,10 +342,26 @@ function ClimbPlayer({ climb, update, profile }: { climb: ActiveClimb; update: (
 
   // ---- main block ----
   const resting = climb.restEnd != null
+  // "J'ai mal" pressed during the pre-climb hangs (recorded by the workout player).
+  const hangPain = climb.hangsStartedAt
+    ? input.wellness
+        .filter((w) => w.date >= climb.hangsStartedAt! && (!climb.mainStartedAt || w.date <= climb.mainStartedAt))
+        .flatMap((w) => w.pain)
+        // Same threshold as the player: 1–2/10 lets light work go on, 3+/10 or a red flag stops it.
+        .filter((p) => p.level >= 3 || (p.redFlags?.length ?? 0) > 0)
+    : []
   return (
     <div className="player">
       {top}
       <div className="player-main">
+        {hangPain.length > 0 && !painMsg && (
+          <div className="warn small">
+            Douleur notée pendant les suspensions ({[...new Set(hangPain.map((p) => STRUCTURE_SHORT[p.structure].toLowerCase()))].join(', ')}). Pas de blocs durs aujourd’hui : passe au retour au calme.
+            <button className="btn-primary" style={{ marginTop: 6, width: '100%' }} onClick={() => update((c) => ({ ...c, phase: 'cooldown', restEnd: null, current: null }))}>
+              Aller au retour au calme
+            </button>
+          </div>
+        )}
         {volumePart && !timeUp && <div className="info">Partie volume : blocs plus faciles, repos 1 min 30.</div>}
         {(timeUp || done) && (
           <div className="info">
@@ -364,7 +452,8 @@ function ClimbSummary({ climb, onBack }: { climb: ActiveClimb; onBack: () => voi
   const nav = useNavigate()
   const scale = scaleById(climb.scale)
   const stats = summarizeBlocs(climb.blocs, climb.scale)
-  const elapsed = Math.max(1, Math.round((Date.now() - new Date(climb.startedAt).getTime()) / 60000))
+  // The pre-climb hangs are saved as their own session: not counted twice in the climbing time.
+  const elapsed = Math.max(1, Math.round((Date.now() - new Date(climb.startedAt).getTime()) / 60000) - (climb.hangsMin ?? 0))
   const [duration, setDuration] = useState(Math.min(elapsed, 240))
   const [rpe, setRpe] = useState(climb.type === 'limit' || climb.type === 'mixed' ? 8 : climb.type === 'volume' ? 6 : 4)
   const [fingerFeel, setFingerFeel] = useState(2)
@@ -375,7 +464,8 @@ function ClimbSummary({ climb, onBack }: { climb: ActiveClimb; onBack: () => voi
 
   const save = async () => {
     await db.sessions.add({
-      date: climb.startedAt,
+      // After pre-climb hangs, date the climb after them (the engine reads the hangs as preceding it).
+      date: climb.hangsStartedAt && climb.mainStartedAt ? climb.mainStartedAt : climb.startedAt,
       type: 'climbing',
       focus: 'climbing',
       title: PLAN_LABEL[climb.type],

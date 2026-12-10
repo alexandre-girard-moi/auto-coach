@@ -117,7 +117,10 @@ export default function Today() {
 
       {active && (
         <div className="card accent row spread">
-          <span>Séance en cours : <b>{active.plan.title}</b></span>
+          <span>
+            Séance en cours : <b>{active.plan.title}</b>
+            {activeClimb?.phase === 'hangs' && <span className="small muted"> (puis retour à ta séance de bloc)</span>}
+          </span>
           <Link className="btn btn-primary" to="/workout">Reprendre</Link>
         </div>
       )}
@@ -139,7 +142,8 @@ export default function Today() {
         </div>
       )}
 
-      {activeClimb && (
+      {/* While the pre-climb hangs run, the workout banner above already leads back to the climb. */}
+      {activeClimb && !(activeClimb.phase === 'hangs' && active) && (
         <div className="card accent row spread">
           <span>Séance de bloc en cours</span>
           <Link className="btn btn-primary" to="/climb">Reprendre</Link>
@@ -226,15 +230,17 @@ export default function Today() {
           </>
         )}
         </details>
-        {rec.option && (
+        {/* Offered inside the guided session (after the warm-up) once a climb is running. */}
+        {rec.option && !activeClimb && !active && (
           <div className="info" style={{ marginTop: 12 }}>
             <b>Option : {rec.option.title} (~{rec.option.estimatedMin} min)</b>
             <p className="small">
               Tes doigts sont frais. Tu peux faire 3 suspensions intenses sur le Penta au début de ta séance : jours durs vraiment durs, jours faciles vraiment faciles.
               {' '}{rec.option.notes.join(' ')}
             </p>
+            <p className="small">Avec la séance guidée, elle te sera proposée automatiquement à la fin de l’échauffement.</p>
             <button style={{ width: '100%' }} onClick={() => { startWorkout(rec.option!); nav('/workout') }}>
-              Lancer l’option doigts
+              La faire maintenant (sans séance guidée)
             </button>
           </div>
         )}

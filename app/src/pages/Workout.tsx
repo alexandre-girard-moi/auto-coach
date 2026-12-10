@@ -9,6 +9,7 @@ import { EXERCISE_BY_ID } from '../data/exercises'
 import { STRUCTURE_SHORT } from '../domain/structures'
 import type { Feel, PainReport, UserProfile, WorkoutStep } from '../domain/types'
 import { loadActive, saveActive, type ActiveWorkout } from '../lib/activeWorkout'
+import { loadClimb, resumeClimbAfterHangs } from '../lib/activeClimb'
 import { beep, keepAwake, onVisible, speak, unlockAudio, vibrate } from '../lib/audio'
 import { planSeconds, READY_SEC } from '../engine/generator'
 import { describeStep, fmtClock, fmtKg, fmtWeight } from '../lib/format'
@@ -62,7 +63,7 @@ export default function Workout() {
     return (
       <div className="stack">
         <h1>Pas de séance en cours</h1>
-        <button className="btn-primary btn-big" onClick={() => nav('/')}>Retour</button>
+        <button className="btn-primary btn-big" onClick={() => nav(resumeClimbAfterHangs() ? '/climb' : '/')}>Retour</button>
       </div>
     )
   }
@@ -70,7 +71,7 @@ export default function Workout() {
 
   const steps = aw.plan.steps
   const done = aw.idx >= steps.length
-  if (done || finishing) return <Summary aw={aw} profile={profile} onSaved={() => nav('/')} onBack={() => setFinishing(false)} />
+  if (done || finishing) return <Summary aw={aw} profile={profile} onSaved={() => nav(resumeClimbAfterHangs() ? '/climb' : '/')} onBack={() => setFinishing(false)} />
 
   // Weigh-in before finger work measured with the scale.
   const fingerScale = profile.equipment.includes('scale') && steps.some((s) => s.kind === 'work' && EXERCISE_BY_ID[s.exerciseId]?.loadable && s.mode === 'time')
@@ -124,7 +125,9 @@ export default function Workout() {
         >
           {aw.idx > 0 ? 'Reprendre' : 'C’est parti'}
         </button>
-        <button className="btn-ghost" onClick={() => { saveActive(null); nav('/') }}>Abandonner la séance</button>
+        <button className="btn-ghost" onClick={() => { saveActive(null); nav(resumeClimbAfterHangs() ? '/climb' : '/') }}>
+          {loadClimb()?.phase === 'hangs' ? 'Passer les suspensions, aller aux blocs' : 'Abandonner la séance'}
+        </button>
       </div>
     )
   }

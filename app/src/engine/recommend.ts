@@ -1,5 +1,5 @@
 import { STRUCTURE_SHORT } from '../domain/structures'
-import type { ActivitySession, Focus, Recommendation, RecoveryState, StructureId } from '../domain/types'
+import type { ActivitySession, Focus, Recommendation, RecoveryState, StructureId, WorkoutPlan } from '../domain/types'
 import { dayKey, DAY, hoursBetween, type EngineInput } from './context'
 import { chooseClimbType } from './climbing'
 import { FOCUS_LABEL, generatePlan, generatePreClimb } from './generator'
@@ -434,18 +434,7 @@ export function recommend(rawInput: EngineInput, forcedFocus?: Focus, opts: Reco
     .map((x) => ({ focus: x.focus, title: FOCUS_LABEL[x.focus], reason: x.reasons[0] ?? '' }))
 
   const climb = best.focus === 'climbing' ? chooseClimbType(input, recovery) : undefined
-  let option =
-    climb?.type === 'limit' && !preClimbToday && input.profile.mainGoal === 'maxStrength' && input.profile.equipment.includes('penta')
-      ? generatePreClimb(input, recovery)
-      : undefined
-  // 3+ fixed climbing days leave no free day 44 h after a hard climb and not before the next one:
-  // the pre-climb block is then the only finger strength dose of the week, say it clearly.
-  if (option && climbDays.length >= 3 && fingerDone === 0) {
-    option = {
-      ...option,
-      notes: ['Avec 3 jours de grimpe fixes, il n’y a pas de jour libre pour une séance de force doigts séparée : cette option est ta dose de force doigts de la semaine.', ...option.notes],
-    }
-  }
+  const option = climb?.type === 'limit' ? preClimbOption(rawInput) : undefined
   return {
     date: input.now.toISOString(),
     focus: best.focus,
@@ -458,6 +447,32 @@ export function recommend(rawInput: EngineInput, forcedFocus?: Focus, opts: Reco
     alternatives,
     recovery,
   }
+}
+
+/**
+ * Pre-climb finger block (3 max hangs after the climbing warm-up) offered on limit days.
+ * Shared by Today and the guided climbing session. Undefined when already done today, when the
+ * goal is not max strength, without a Penta, or when generatePreClimb refuses (readiness, pain,
+ * return, deload, break, minors).
+ */
+export function preClimbOption(rawInput: EngineInput): WorkoutPlan | undefined {
+  const input = withClimbDays(rawInput)
+  const today = dayKey(input.now)
+  if (input.sessions.some((s) => !s.planned && s.preClimb && dayKey(s.date) === today)) return undefined
+  if (input.profile.mainGoal !== 'maxStrength' || !input.profile.equipment.includes('penta')) return undefined
+  const option = generatePreClimb(input, computeRecovery(input))
+  if (!option) return undefined
+  // 3+ fixed climbing days leave no free day 44 h after a hard climb and not before the next one:
+  // the pre-climb block is then the only finger strength dose of the week, say it clearly.
+  const climbDays = input.profile.climbDays ?? []
+  const fingerDone = fingerMaxSessions(input).filter(inCalendarWeek(input)).length
+  if (climbDays.length >= 3 && fingerDone === 0) {
+    return {
+      ...option,
+      notes: ['Avec 3 jours de grimpe fixes, il n’y a pas de jour libre pour une séance de force doigts séparée : cette option est ta dose de force doigts de la semaine.', ...option.notes],
+    }
+  }
+  return option
 }
 
 /** Calendar-week progress (Monday to now) against the weekly targets, for the Today gauge. */

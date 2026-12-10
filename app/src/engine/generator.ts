@@ -420,7 +420,7 @@ function chooseFingerMax(ctx: Ctx, b: Builder, deload = false): Exercise {
  * target load (scale reading shown and spoken), 45 s apart, then 2 min. Before the max test,
  * 2 extra hangs of 5 s at 90 % and 3 min of rest. Warm-up steps are not stored.
  */
-function fingerWarmup(b: Builder, ctx: Ctx, main: Exercise, loadFactor = 1) {
+function fingerWarmup(b: Builder, ctx: Ctx, main: Exercise, loadFactor = 1, steps = [0.4, 0.6, 0.75, 0.85]) {
   const light = ctx.byId['light-nohang']
   if (!light) return
   const grip = '4 doigts semi-arqué'
@@ -437,7 +437,6 @@ function fingerWarmup(b: Builder, ctx: Ctx, main: Exercise, loadFactor = 1) {
     loadKg: target != null ? Math.round(target * pct * 2) / 2 : undefined,
     note: `Échauffement doigts ${label} : ≈${Math.round(pct * 100)} %${target != null ? '' : ' de ton effort max'}`,
   })
-  const steps = [0.4, 0.6, 0.75, 0.85]
   steps.forEach((pct, i) => {
     b.steps.push(hang(pct, 7, `${i + 1}/${steps.length}`))
     if (i < steps.length - 1) b.rest(45, 'Palier suivant')
@@ -661,7 +660,9 @@ export function generatePreClimb(input: EngineInput, recovery: RecoveryState[]):
   // Deload week, or first days back after a break: no extra finger exposure.
   if (deloadStatus(input).active || returnFromBreak(input)) return undefined
   const b = new Builder(ctx)
-  fingerWarmup(b, ctx, fingers)
+  // Done after the climbing warm-up, which already loads the fingers progressively (easy boulders,
+  // small edges): only the two top steps of the hang ramp are kept.
+  fingerWarmup(b, ctx, fingers, 1, [0.75, 0.85])
   b.paired(fingers, 3, [])
   const grip = input.profile.pentaGrip?.trim()
   if (grip) b.notes.push(`Prise Penta : ${grip} (la même à chaque séance).`)

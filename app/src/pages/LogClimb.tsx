@@ -1,6 +1,9 @@
 import { useEffect, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
-import { db, deleteSession } from '../db/db'
+import { useLiveQuery } from 'dexie-react-hooks'
+import { db, deleteSession, getProfile } from '../db/db'
+import { scaleById } from '../data/grades'
+import { LevelChip } from './ClimbSession'
 import type { ActivitySession, ClimbingSessionType, PainReport } from '../domain/types'
 import { dayKey } from '../engine/context'
 import { ChipPicker, PainPicker, range } from '../components/Form'
@@ -13,7 +16,6 @@ const TYPES: { id: ClimbingSessionType; label: string; hint: string }[] = [
   { id: 'technique', label: 'Technique', hint: 'Faible intensité' },
   { id: 'mixte', label: 'Mixte', hint: 'Plusieurs objectifs' },
 ]
-const GRADES = ['5', '6A', '6A+', '6B', '6B+', '6C', '6C+', '7A', '7A+', '7B', '7B+', '7C', '7C+', '8A'] as const
 
 export default function LogClimb() {
   const nav = useNavigate()
@@ -22,7 +24,9 @@ export default function LogClimb() {
   const [duration, setDuration] = useState(120)
   const [type, setType] = useState<ClimbingSessionType>('force')
   const [rpe, setRpe] = useState(8)
-  const [grade, setGrade] = useState<string>('7A')
+  const profile = useLiveQuery(getProfile)
+  const [grade, setGrade] = useState<string | undefined>()
+  const [scaleId, setScaleId] = useState<string | undefined>()
   const [attempts, setAttempts] = useState<number | ''>('')
   const [sends, setSends] = useState<number | ''>('')
   const [fingerFeel, setFingerFeel] = useState(2)
@@ -43,7 +47,8 @@ export default function LogClimb() {
       setFatigue(s.fatigueAfter ?? 3)
       if (s.climbing) {
         setType(s.climbing.sessionType)
-        setGrade(s.climbing.gradeMax ?? '7A')
+        setGrade(s.climbing.gradeMax)
+        setScaleId(s.climbing.scale ?? 'font')
         setAttempts(s.climbing.attempts ?? '')
         setSends(s.climbing.sends ?? '')
         setFingerFeel(s.climbing.fingerFeel)
@@ -51,6 +56,9 @@ export default function LogClimb() {
       }
     })
   }, [id])
+
+  const scale = scaleById(scaleId ?? profile?.gradeScale)
+  const curGrade = grade ?? profile?.currentLevel
 
   const save = async () => {
     const iso = new Date(date).toISOString()
@@ -66,7 +74,8 @@ export default function LogClimb() {
       notes: notes || undefined,
       climbing: {
         sessionType: type,
-        gradeMax: grade,
+        gradeMax: grade ?? profile?.currentLevel,
+        scale: scale.id,
         attempts: attempts === '' ? undefined : attempts,
         sends: sends === '' ? undefined : sends,
         fingerFeel,
@@ -96,7 +105,12 @@ export default function LogClimb() {
       />
       <p className="muted small">{TYPES.find((t) => t.id === type)?.hint}. L’échauffement sur blocs faciles ne rend pas la séance légère.</p>
       <ChipPicker label="Intensité globale (RPE)" options={range(1, 10)} value={rpe} onChange={setRpe} />
-      <ChipPicker label="Bloc le plus dur travaillé" options={GRADES} value={grade as (typeof GRADES)[number]} onChange={setGrade} />
+      <div className="field">
+        <span className="muted small">Bloc le plus dur travaillé</span>
+        <div className="chips">
+          {scale.levels.map((l) => <LevelChip key={l.id} level={l} on={curGrade === l.id} onClick={() => setGrade(l.id)} />)}
+        </div>
+      </div>
       <div className="row">
         <label className="field grow">
           <span>Essais (approx.)</span>

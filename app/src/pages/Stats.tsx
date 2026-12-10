@@ -1,6 +1,8 @@
 import { useMemo } from 'react'
 import { Bar, BarChart, CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { sessionLoad } from '../engine/load'
+import { levelIndex, scaleById } from '../data/grades'
+import { effectiveLevel } from '../engine/climbing'
 import { estimateAdded1RM, exerciseHistory } from '../engine/progression'
 import { useEngineInput } from '../hooks/useEngine'
 import { KIND_COLOR, KIND_LABEL, sessionKind, type Kind } from '../lib/format'
@@ -55,11 +57,27 @@ export default function Stats() {
       row[n.variant] = Math.max(Number(row[n.variant] ?? 0), n.load)
       nohangByDate.set(k, row)
     }
+    // Boulders sent per week and level (guided sessions, gym scale).
+    const scale = scaleById(input.profile.gradeScale)
+    const sentLevels = new Set<string>()
+    let hardestIdx = -1
+    for (const s of input.sessions.filter((x) => !x.planned && x.type === 'climbing' && (x.climbing?.scale ?? 'font') === scale.id)) {
+      const w = weeks.find((x) => new Date(s.date) >= x.start && new Date(s.date) < new Date(x.start.getTime() + 7 * 86400000))
+      for (const b of s.climbing?.blocs ?? []) {
+        if (!b.sent) continue
+        hardestIdx = Math.max(hardestIdx, levelIndex(scale, b.level))
+        if (!w) continue
+        sentLevels.add(b.level)
+        w['lv_' + b.level] = ((w['lv_' + b.level] as number) ?? 0) + 1
+      }
+    }
+    const climbLevels = scale.levels.filter((l) => sentLevels.has(l.id))
+    const level = effectiveLevel({ ...input, now })
     const total = input.sessions.filter((s) => !s.planned).length
     const last4 = weeks.slice(-4)
     const avgPerWeek = last4.reduce((t, w) => t + KINDS.reduce((a, k) => a + (w[k] as number), 0), 0) / 4
     const activeWeeks = weeks.filter((w) => KINDS.some((k) => (w[k] as number) > 0)).length
-    return { weeks, pull, nohangRows: [...nohangByDate.values()], nohangVariants, total, avgPerWeek, activeWeeks }
+    return { climbLevels, level, hardest: hardestIdx >= 0 ? scale.levels[hardestIdx] : undefined, weeks, pull, nohangRows: [...nohangByDate.values()], nohangVariants, total, avgPerWeek, activeWeeks }
   }, [input])
 
   if (!data) return <p className="muted">Chargement…</p>
@@ -72,6 +90,32 @@ export default function Stats() {
         <div className="card grow"><div className="muted small">Séances au total</div><b style={{ fontSize: '1.4rem' }}>{data.total}</b></div>
         <div className="card grow"><div className="muted small">Moy. / semaine (4 sem.)</div><b style={{ fontSize: '1.4rem' }}>{data.avgPerWeek.toFixed(1)}</b></div>
         <div className="card grow"><div className="muted small">Semaines actives</div><b style={{ fontSize: '1.4rem' }}>{data.activeWeeks}/{WEEKS}</b></div>
+      </div>
+
+      <div className="card">
+        <h2>Bloc</h2>
+        <p className="small">
+          Niveau actuel : <b>{data.level.label}</b>{data.level.font !== data.level.label ? ` (≈ ${data.level.font})` : ''}
+          {data.hardest && <> · plus dur réussi : <b>{data.hardest.label}</b></>}
+        </p>
+        {data.climbLevels.length === 0 ? (
+          <p className="muted small">Fais une séance de bloc guidée : tes blocs réussis apparaîtront ici, par couleur.</p>
+        ) : (
+          <div style={{ height: 200 }}>
+            <ResponsiveContainer>
+              <BarChart data={data.weeks} margin={{ top: 8, right: 8, left: -28, bottom: 0 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
+                <XAxis dataKey="label" tick={axis} />
+                <YAxis allowDecimals={false} tick={axis} />
+                <Tooltip {...tooltip} />
+                {data.climbLevels.map((l) => (
+                  <Bar key={l.id} dataKey={'lv_' + l.id} name={l.label} stackId="c" fill={l.color} stroke="#999" strokeWidth={0.5} />
+                ))}
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        )}
+        <p className="muted small">Blocs réussis par semaine et par couleur.</p>
       </div>
 
       <div className="card">

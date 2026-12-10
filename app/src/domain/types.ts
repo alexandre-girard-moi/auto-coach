@@ -109,8 +109,22 @@ export type ActivityType =
 
 export type ClimbingSessionType = 'technique' | 'volume' | 'force' | 'puissance' | 'mixte'
 
+/** Guided bouldering session type chosen by the coach. */
+export type ClimbPlanType = 'limit' | 'volume' | 'technique'
+
+/** One boulder tried during a guided session. */
+export interface BoulderLog {
+  level: string // level id in the profile's grade scale (colour or Font grade)
+  label?: string // optional name / landmark, used to follow projects
+  attempts: number
+  sent: boolean
+}
+
 export interface ClimbingDetails {
   sessionType: ClimbingSessionType
+  plan?: ClimbPlanType
+  scale?: string
+  blocs?: BoulderLog[]
   gradeMax?: string // ex. 7A
   attempts?: number // nb approx d'essais
   sends?: number // blocs réussis
@@ -193,6 +207,9 @@ export interface UserProfile {
   id: 'me'
   name?: string
   climbingLevel: string
+  /** Grade scale of the gym (see data/grades.ts) and current level in it. */
+  gradeScale: string
+  currentLevel: string
   bodyweightKg: number
   maxPullups: number
   weightedPullupExperienceKg: number
@@ -229,6 +246,8 @@ export interface Recommendation {
   plan?: WorkoutPlan
   /** Optional extra plan (e.g. finger block before climbing). */
   option?: WorkoutPlan
+  /** Bouldering session type when climbing is recommended. */
+  climb?: { type: ClimbPlanType; reasons: string[] }
   alternatives: { focus: Focus; title: string; reason: string }[]
 }
 

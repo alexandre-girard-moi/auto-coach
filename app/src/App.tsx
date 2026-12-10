@@ -5,6 +5,7 @@ import { db } from './db/db'
 import Welcome from './pages/Welcome'
 import Today from './pages/Today'
 import Workout from './pages/Workout'
+import ClimbSession from './pages/ClimbSession'
 import LogClimb from './pages/LogClimb'
 import LogFree from './pages/LogFree'
 import Wellness from './pages/Wellness'
@@ -30,7 +31,7 @@ const TABS = [
 
 export default function App() {
   const loc = useLocation()
-  const inWorkout = loc.pathname === '/workout' || loc.pathname === '/welcome'
+  const inWorkout = loc.pathname === '/workout' || loc.pathname === '/welcome' || loc.pathname === '/climb'
   const nav = useNavigate()
   const [onboarded, setOnboarded] = useState(false)
   // Sub-pages get a back button: an installed PWA has no browser back button (iOS).
@@ -50,6 +51,7 @@ export default function App() {
         <Route path="/" element={<Today />} />
         <Route path="/welcome" element={<Welcome onDone={() => setOnboarded(true)} />} />
         <Route path="/workout" element={<Workout />} />
+        <Route path="/climb" element={<ClimbSession />} />
         <Route path="/log/climb" element={<LogClimb />} />
         <Route path="/log/climb/:id" element={<LogClimb />} />
         <Route path="/log/free" element={<LogFree />} />

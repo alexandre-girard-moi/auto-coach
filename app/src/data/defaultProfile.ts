@@ -4,6 +4,8 @@ import type { UserProfile } from '../domain/types'
 export const DEFAULT_PROFILE: UserProfile = {
   id: 'me',
   climbingLevel: '6C+/7A',
+  gradeScale: 'climbup',
+  currentLevel: 'rouge',
   bodyweightKg: 70,
   maxPullups: 18,
   weightedPullupExperienceKg: 10,

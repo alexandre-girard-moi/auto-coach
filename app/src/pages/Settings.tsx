@@ -5,7 +5,7 @@ import { EXERCISES } from '../data/exercises'
 import { DEFAULT_RULES, type Rules } from '../data/rules'
 import { STRUCTURES } from '../domain/structures'
 import type { Equipment, IntensityTier, UserProfile } from '../domain/types'
-import { ChipPicker, range } from '../components/Form'
+import { ChipPicker, LevelPicker, range } from '../components/Form'
 
 const EQUIPMENT: { id: Equipment; label: string }[] = [
   { id: 'pullupBar', label: 'Barre de traction' },
@@ -59,10 +59,7 @@ export default function Settings() {
 
       <div className="card">
         <h2>Profil</h2>
-        <label className="field">
-          <span>Niveau en bloc</span>
-          <input value={profile.climbingLevel} onChange={(e) => set('climbingLevel', e.target.value)} />
-        </label>
+        <LevelPicker profile={profile} onChange={(patch) => void saveProfile({ ...profile, ...patch })} />
         {numField('Poids de corps (kg) — sert au calcul des charges', 'bodyweightKg', 0.5)}
         {numField('Tractions strictes max', 'maxPullups')}
         {numField('Lest déjà utilisé en tractions (kg)', 'weightedPullupExperienceKg', 0.5)}

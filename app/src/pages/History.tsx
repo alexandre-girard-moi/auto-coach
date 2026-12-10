@@ -1,3 +1,4 @@
+import { levelLabel } from '../data/grades'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
@@ -87,7 +88,7 @@ export default function History() {
             </div>
             <div className="muted small">
               {fmtTime(s.date)} · {s.durationMin} min · RPE {s.rpe}
-              {s.climbing && ` · ${s.climbing.sessionType}${s.climbing.gradeMax ? ` · max ${s.climbing.gradeMax}` : ''}${s.climbing.sends != null ? ` · ${s.climbing.sends} réussis` : ''}`}
+              {s.climbing && ` · ${s.climbing.sessionType}${s.climbing.gradeMax ? ` · max ${levelLabel(s.climbing.scale ?? 'font', s.climbing.gradeMax)}` : ''}${s.climbing.sends != null ? ` · ${s.climbing.sends} réussis` : ''}`}
             </div>
             {s.pain.length > 0 && <div className="warn small" style={{ marginTop: 6 }}>Douleur : {s.pain.map((p) => `${p.structure} ${p.level}/10`).join(', ')}</div>}
             {groups.size > 0 && (

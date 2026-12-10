@@ -1,0 +1,344 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
+import { db } from '../db/db'
+import { scaleById, type GradeLevel } from '../data/grades'
+import type { ClimbPlanType, PainReport, UserProfile } from '../domain/types'
+import { chooseClimbType, climbGuide, openProjects, PLAN_LABEL, PLAN_TO_SESSION_TYPE, summarizeBlocs } from '../engine/climbing'
+import { dayKey } from '../engine/context'
+import { computeRecovery } from '../engine/recovery'
+import { useEngineInput } from '../hooks/useEngine'
+import { loadClimb, saveClimb, startClimb, type ActiveClimb } from '../lib/activeClimb'
+import { beep, keepAwake, speak, unlockAudio, vibrate } from '../lib/audio'
+import { fmtClock } from '../lib/format'
+import { ChipPicker, PainPicker, range } from '../components/Form'
+
+/** Coloured chip for a level (colour circuits) or a plain chip (Font grades). */
+export function LevelChip({ level, on, onClick, big }: { level: GradeLevel; on?: boolean; onClick?: () => void; big?: boolean }) {
+  const light = ['#f4f4f4', '#f2d200'].includes(level.color)
+  return (
+    <button
+      className={`chip ${on ? 'on' : ''}`}
+      onClick={onClick}
+      style={{
+        background: level.color,
+        color: light ? '#222' : '#fff',
+        border: on ? '3px solid var(--accent, #e07a3f)' : '1px solid #ccc',
+        fontWeight: 700,
+        padding: big ? '12px 16px' : undefined,
+      }}
+    >
+      {level.label}
+    </button>
+  )
+}
+
+export default function ClimbSession() {
+  const input = useEngineInput()
+  const [climb, setClimb] = useState<ActiveClimb | null>(() => loadClimb())
+  const update = useCallback((fn: (c: ActiveClimb) => ActiveClimb | null) => {
+    setClimb((c) => {
+      if (!c) return c
+      const n = fn(c)
+      saveClimb(n)
+      return n
+    })
+  }, [])
+
+  useEffect(() => {
+    void keepAwake(!!climb)
+    return () => void keepAwake(false)
+  }, [climb])
+
+  if (!input) return null
+  if (!climb) return <ClimbStart onStart={(t) => { unlockAudio(); setClimb(startClimb(t, input.profile.gradeScale)) }} />
+  return <ClimbPlayer climb={climb} update={update} profile={input.profile} />
+}
+
+function ClimbStart({ onStart }: { onStart: (t: ClimbPlanType) => void }) {
+  const input = useEngineInput()
+  const nav = useNavigate()
+  const rec = useMemo(() => (input ? chooseClimbType({ ...input, now: new Date() }, computeRecovery({ ...input, now: new Date() })) : undefined), [input])
+  const [type, setType] = useState<ClimbPlanType | undefined>()
+  if (!input || !rec) return null
+  const t = type ?? rec.type
+  const g = climbGuide(t, { ...input, now: new Date() })
+  return (
+    <div className="stack">
+      <h1>Séance de bloc</h1>
+      <div className="card">
+        <div className="badge">{t === rec.type ? 'Recommandé' : 'Ton choix'}</div>
+        <h2 style={{ marginBottom: 4 }}>{g.title}</h2>
+        {t === rec.type && rec.reasons.map((r, i) => <p key={i} className="small">{r}</p>)}
+        <div className="chips" style={{ margin: '6px 0' }}>
+          {g.targetLevels.map((l) => <LevelChip key={l.id} level={l} />)}
+        </div>
+        <p className="small"><b>Échauffement :</b> {g.warmup.join(' ')}</p>
+        <p className="small"><b>Séance :</b> {g.main.join(' ')}</p>
+      </div>
+      <button className="btn-primary btn-big" onClick={() => onStart(t)}>C’est parti</button>
+      <ChipPicker label="Changer de type" options={['limit', 'volume', 'technique'] as ClimbPlanType[]} value={t} onChange={setType} render={(x) => PLAN_LABEL[x]} />
+      <button className="btn-ghost" onClick={() => nav('/log/climb')}>Enregistrer une séance sans guidage</button>
+    </div>
+  )
+}
+
+function ClimbPlayer({ climb, update, profile }: { climb: ActiveClimb; update: (fn: (c: ActiveClimb) => ActiveClimb | null) => void; profile: UserProfile }) {
+  const input = useEngineInput()
+  const nav = useNavigate()
+  const [now, setNow] = useState(Date.now())
+  const [label, setLabel] = useState('')
+  const lastBeep = useRef(0)
+  const scale = scaleById(climb.scale)
+  const guide = useMemo(() => (input ? climbGuide(climb.type, { ...input, now: new Date(climb.startedAt) }) : undefined), [input, climb.type, climb.startedAt])
+  const projects = useMemo(() => (input ? openProjects({ ...input, now: new Date() }) : []), [input])
+  const say = useCallback((t: string) => profile.voice && speak(t), [profile.voice])
+  const bip = useCallback((f = 880, ms = 160) => profile.sounds && beep(f, ms), [profile.sounds])
+
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 250)
+    return () => clearInterval(t)
+  }, [])
+
+  // Rest countdown: beeps on the last 3 s, then voice + vibration.
+  useEffect(() => {
+    if (climb.restEnd == null) return
+    const left = Math.ceil((climb.restEnd - now) / 1000)
+    if (left <= 3 && left > 0 && lastBeep.current !== left) {
+      lastBeep.current = left
+      bip(660, 120)
+    }
+    if (left <= 0) {
+      lastBeep.current = 0
+      bip(1046, 400)
+      vibrate([200, 100, 200])
+      say(climb.current != null ? 'C’est reparti, nouvel essai' : 'Repos terminé, choisis ton prochain bloc')
+      update((c) => ({ ...c, restEnd: null }))
+    }
+  }, [now, climb.restEnd, climb.current, bip, say, update])
+
+  if (!guide || !input) return null
+  const elapsed = (now - new Date(climb.startedAt).getTime()) / 1000
+  const mainElapsedMin = climb.mainStartedAt ? (now - new Date(climb.mainStartedAt).getTime()) / 60000 : 0
+  const cur = climb.current != null ? climb.blocs[climb.current] : undefined
+  const curLevel = cur ? scale.levels.find((l) => l.id === cur.level) : undefined
+  const done = guide.targetBoulders ? climb.blocs.length >= guide.targetBoulders : false
+  const timeUp = mainElapsedMin >= guide.mainMin
+
+  const startRest = (sec: number) => {
+    say(`Repos ${sec >= 120 ? `${Math.round(sec / 60)} minutes` : `${sec} secondes`}`)
+    return Date.now() + sec * 1000
+  }
+  const newBloc = (level: string, lab?: string) => {
+    update((c) => ({ ...c, blocs: [...c.blocs, { level, label: lab?.trim() || undefined, attempts: 0, sent: false }], current: c.blocs.length }))
+    setLabel('')
+  }
+  const attempt = (sent: boolean) => {
+    if (climb.current == null) return
+    const restEnd = startRest(guide.restSec)
+    if (sent) say('Bravo !')
+    update((c) => {
+      const blocs = [...c.blocs]
+      const b = blocs[c.current!]
+      blocs[c.current!] = { ...b, attempts: b.attempts + 1, sent: b.sent || sent }
+      return { ...c, blocs, current: sent ? null : c.current, restEnd }
+    })
+  }
+
+  const top = (
+    <div className="player-top">
+      <span className="muted small">{guide.title}</span>
+      <span className="muted small">{fmtClock(elapsed)}</span>
+      {climb.phase !== 'summary' && (
+        <button className="btn-ghost" onClick={() => update((c) => ({ ...c, phase: 'summary', restEnd: null }))}>Terminer</button>
+      )}
+    </div>
+  )
+
+  if (climb.phase === 'warmup') {
+    return (
+      <div className="player">
+        {top}
+        <div className="player-main">
+          <div className="phase">Échauffement</div>
+          <ol className="card">{guide.warmup.map((w, i) => <li key={i} style={{ marginBottom: 6 }}>{w}</li>)}</ol>
+          <p className="muted small">L’échauffement prépare les tendons à la charge (les poulies se tendent progressivement) : ne le saute pas.</p>
+          <button className="btn-primary btn-big" onClick={() => { unlockAudio(); update((c) => ({ ...c, phase: 'main', mainStartedAt: new Date().toISOString() })) }}>
+            Échauffement fini
+          </button>
+          <button className="btn-ghost" onClick={() => { saveClimb(null); nav('/') }}>Abandonner</button>
+        </div>
+      </div>
+    )
+  }
+
+  if (climb.phase === 'cooldown') {
+    return (
+      <div className="player">
+        {top}
+        <div className="player-main">
+          <div className="phase rest">Retour au calme</div>
+          <ul className="card">{guide.cooldown.map((w, i) => <li key={i}>{w}</li>)}</ul>
+          <button className="btn-primary btn-big" onClick={() => update((c) => ({ ...c, phase: 'summary' }))}>Séance finie</button>
+        </div>
+      </div>
+    )
+  }
+
+  if (climb.phase === 'summary') return <ClimbSummary climb={climb} onBack={() => update((c) => ({ ...c, phase: 'main' }))} />
+
+  // ---- main block ----
+  const resting = climb.restEnd != null
+  return (
+    <div className="player">
+      {top}
+      <div className="player-main">
+        {(timeUp || done) && (
+          <div className="info">
+            {climb.type === 'limit' ? `${Math.round(mainElapsedMin)} min de blocs durs : un dernier essai puis retour au calme.` : 'Objectif atteint : passe au retour au calme quand tu veux.'}
+          </div>
+        )}
+        {resting && (
+          <>
+            <div className="phase rest">Repos</div>
+            <div className="big-timer">{fmtClock((climb.restEnd! - now) / 1000)}</div>
+            <div className="row">
+              <button className="grow" onClick={() => update((c) => ({ ...c, restEnd: (c.restEnd ?? Date.now()) + 30000 }))}>+30 s</button>
+              <button className="grow" onClick={() => update((c) => ({ ...c, restEnd: null }))}>Prêt</button>
+            </div>
+            <p className="muted small">{guide.restTip}</p>
+          </>
+        )}
+
+        {cur && curLevel ? (
+          <div className="card" style={{ textAlign: 'center' }}>
+            <div className="muted small">Bloc en cours</div>
+            <div style={{ margin: '6px 0' }}><LevelChip level={curLevel} big />{cur.label && <b style={{ marginLeft: 8 }}>{cur.label}</b>}</div>
+            <div>{cur.attempts} essai{cur.attempts > 1 ? 's' : ''}</div>
+            {cur.attempts >= guide.attemptsPerBoulder && (
+              <div className="warn small" style={{ marginTop: 6 }}>
+                {cur.attempts} essais sans réussite : change de bloc{climb.type === 'limit' ? (cur.label ? ' (il reste dans tes projets)' : ' (donne-lui un nom pour le garder en projet)') : ''}.
+              </div>
+            )}
+            <div className="row" style={{ marginTop: 10 }}>
+              <button className="grow btn-big" onClick={() => attempt(false)}>Raté</button>
+              <button className="grow btn-primary btn-big" onClick={() => attempt(true)}>Réussi !</button>
+            </div>
+            {climb.type === 'limit' && !cur.label && (
+              <input
+                style={{ marginTop: 8, width: '100%' }}
+                placeholder="Nom / repère pour le garder en projet (optionnel)"
+                onBlur={(e) => e.target.value && update((c) => ({ ...c, blocs: c.blocs.map((b, i) => (i === c.current ? { ...b, label: e.target.value } : b)) }))}
+              />
+            )}
+            <button className="btn-ghost small" style={{ marginTop: 6 }} onClick={() => update((c) => ({ ...c, current: null }))}>Changer de bloc</button>
+          </div>
+        ) : (
+          <div className="card">
+            <div className="small"><b>Prochain bloc :</b> touche sa couleur{climb.type === 'limit' ? ' (cibles en premier)' : ''}</div>
+            <div className="chips" style={{ marginTop: 6 }}>
+              {guide.targetLevels.map((l) => <LevelChip key={l.id} level={l} big onClick={() => newBloc(l.id, label)} />)}
+            </div>
+            <details style={{ marginTop: 6 }}>
+              <summary className="small muted">Autre niveau</summary>
+              <div className="chips">
+                {scale.levels.filter((l) => !guide.targetLevels.includes(l)).map((l) => <LevelChip key={l.id} level={l} onClick={() => newBloc(l.id, label)} />)}
+              </div>
+            </details>
+            {climb.type === 'limit' && (
+              <input style={{ marginTop: 8, width: '100%' }} value={label} onChange={(e) => setLabel(e.target.value)} placeholder="Nom / repère (optionnel, pour le suivre en projet)" />
+            )}
+            {projects.length > 0 && (
+              <>
+                <div className="small" style={{ marginTop: 8 }}><b>Tes projets</b></div>
+                <div className="chips">
+                  {projects.slice(0, 6).map((p) => (
+                    <button key={p.label + p.level} className="chip" onClick={() => newBloc(p.level, p.label)}>
+                      {p.label} · {scale.levels.find((l) => l.id === p.level)?.label} · {p.attempts} essais
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
+          </div>
+        )}
+
+        {guide.styleOfDay && <div className="muted small">Style du jour : <b>{guide.styleOfDay}</b></div>}
+        <details>
+          <summary className="small muted">Consignes de la séance</summary>
+          <ul className="small">{guide.main.map((m, i) => <li key={i}>{m}</li>)}</ul>
+        </details>
+        <div className="muted small">
+          {climb.blocs.length} bloc{climb.blocs.length > 1 ? 's' : ''} · {climb.blocs.filter((b) => b.sent).length} réussi{climb.blocs.filter((b) => b.sent).length > 1 ? 's' : ''} · {climb.blocs.reduce((t, b) => t + b.attempts, 0)} essais
+        </div>
+        <button onClick={() => update((c) => ({ ...c, phase: 'cooldown', restEnd: null, current: null }))}>Fin des blocs → retour au calme</button>
+      </div>
+    </div>
+  )
+}
+
+function ClimbSummary({ climb, onBack }: { climb: ActiveClimb; onBack: () => void }) {
+  const nav = useNavigate()
+  const scale = scaleById(climb.scale)
+  const stats = summarizeBlocs(climb.blocs, climb.scale)
+  const elapsed = Math.max(1, Math.round((Date.now() - new Date(climb.startedAt).getTime()) / 60000))
+  const [duration, setDuration] = useState(Math.min(elapsed, 240))
+  const [rpe, setRpe] = useState(climb.type === 'limit' ? 8 : climb.type === 'volume' ? 6 : 4)
+  const [fingerFeel, setFingerFeel] = useState(2)
+  const [forearm, setForearm] = useState(climb.type === 'technique' ? 2 : 3)
+  const [pain, setPain] = useState<PainReport[]>([])
+  const [notes, setNotes] = useState('')
+  const lbl = (id?: string) => scale.levels.find((l) => l.id === id)?.label ?? '–'
+
+  const save = async () => {
+    await db.sessions.add({
+      date: climb.startedAt,
+      type: 'climbing',
+      focus: 'climbing',
+      title: PLAN_LABEL[climb.type],
+      durationMin: duration,
+      rpe,
+      fatigueAfter: Math.min(5, Math.max(1, Math.round(rpe / 2))),
+      pain,
+      notes: notes || undefined,
+      climbing: {
+        sessionType: PLAN_TO_SESSION_TYPE[climb.type],
+        plan: climb.type,
+        scale: climb.scale,
+        blocs: climb.blocs,
+        gradeMax: stats.hardestSent ?? stats.hardestTried,
+        attempts: stats.attempts,
+        sends: stats.sends,
+        fingerFeel,
+        forearmFatigue: forearm,
+        warmupIncluded: true,
+      },
+    })
+    await db.planned.where('date').equals(dayKey(climb.startedAt)).delete()
+    saveClimb(null)
+    nav('/')
+  }
+
+  return (
+    <div className="stack">
+      <h1>Bilan de la séance</h1>
+      <div className="card">
+        <b>{PLAN_LABEL[climb.type]}</b> · {stats.sends} bloc{stats.sends > 1 ? 's' : ''} réussi{stats.sends > 1 ? 's' : ''} sur {climb.blocs.length} · {stats.attempts} essais
+        <div className="small">Plus dur réussi : {lbl(stats.hardestSent)}</div>
+      </div>
+      <button onClick={onBack}>← Revenir aux blocs</button>
+      <label className="field">
+        <span>Durée (min)</span>
+        <input type="number" value={duration} onChange={(e) => setDuration(Number(e.target.value))} />
+      </label>
+      <ChipPicker label="Intensité ressentie (RPE)" options={range(1, 10)} value={rpe} onChange={setRpe} />
+      <ChipPicker label="Doigts (1 = top, 5 = douloureux)" options={range(1, 5)} value={fingerFeel} onChange={setFingerFeel} />
+      <ChipPicker label="Avant-bras (1 = frais, 5 = cramés)" options={range(1, 5)} value={forearm} onChange={setForearm} />
+      <PainPicker value={pain} onChange={setPain} />
+      <label className="field">
+        <span>Commentaire</span>
+        <textarea value={notes} onChange={(e) => setNotes(e.target.value)} />
+      </label>
+      <button className="btn-primary btn-big" onClick={save}>Enregistrer</button>
+    </div>
+  )
+}

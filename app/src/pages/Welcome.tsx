@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { saveProfile } from '../db/db'
 import { DEFAULT_PROFILE } from '../data/defaultProfile'
 import type { Equipment, UserProfile } from '../domain/types'
-import { ChipPicker, range } from '../components/Form'
+import { ChipPicker, LevelPicker, range } from '../components/Form'
 
 const EQUIPMENT: { id: Equipment; label: string }[] = [
   { id: 'pullupBar', label: 'Barre de traction' },
@@ -14,7 +14,6 @@ const EQUIPMENT: { id: Equipment; label: string }[] = [
   { id: 'gripRing', label: 'Anneau de préhension' },
   { id: 'scale', label: 'Balance' },
 ]
-const LEVELS = ['5', '6A', '6B', '6C', '6C+/7A', '7A+', '7B', '7C', '8A'] as const
 
 /** First launch: the few numbers the coach needs to propose sensible loads. */
 export default function Welcome({ onDone }: { onDone: () => void }) {
@@ -34,7 +33,7 @@ export default function Welcome({ onDone }: { onDone: () => void }) {
         <span>Ton poids (kg)</span>
         <input type="number" inputMode="decimal" value={p.bodyweightKg} onChange={(e) => set('bodyweightKg', Number(e.target.value))} />
       </label>
-      <ChipPicker label="Niveau en bloc" options={LEVELS} value={p.climbingLevel as (typeof LEVELS)[number]} onChange={(v) => set('climbingLevel', v)} />
+      <LevelPicker profile={p} onChange={(patch) => setP({ ...p, ...patch })} />
       <label className="field">
         <span>Tractions strictes max (sans lest)</span>
         <input type="number" inputMode="numeric" value={p.maxPullups} onChange={(e) => set('maxPullups', Number(e.target.value))} />

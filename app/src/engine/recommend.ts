@@ -1,6 +1,7 @@
 import { STRUCTURE_SHORT } from '../domain/structures'
 import type { Focus, Recommendation, RecoveryState, StructureId } from '../domain/types'
 import { dayKey, DAY, hoursBetween, type EngineInput } from './context'
+import { chooseClimbType } from './climbing'
 import { FOCUS_LABEL, generatePlan, generatePreClimb, lastHardClimbHours } from './generator'
 import { sessionLoad } from './load'
 import { computeRecovery, recoveryMap } from './recovery'
@@ -253,6 +254,7 @@ export function recommend(input: EngineInput, forcedFocus?: Focus): Recommendati
     .slice(0, 3)
     .map((x) => ({ focus: x.focus, title: FOCUS_LABEL[x.focus], reason: x.reasons[0] ?? '' }))
 
+  const climb = best.focus === 'climbing' ? chooseClimbType(input, recovery) : undefined
   return {
     date: input.now.toISOString(),
     focus: best.focus,
@@ -261,9 +263,10 @@ export function recommend(input: EngineInput, forcedFocus?: Focus): Recommendati
     warnings,
     plan: planRes.plan,
     option:
-      best.focus === 'climbing' && input.profile.mainGoal === 'maxStrength' && input.profile.equipment.includes('penta')
+      climb?.type === 'limit' && input.profile.mainGoal === 'maxStrength' && input.profile.equipment.includes('penta')
         ? generatePreClimb(input, recovery)
         : undefined,
+    climb,
     alternatives,
     recovery,
   }

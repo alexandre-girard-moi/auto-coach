@@ -57,3 +57,35 @@ How the app applies them:
 - Max hangs (10 s at ~8/10) start at 85 % of the test, then progress +3 %.
 - One finger strength session in three is repeaters 10/6 × 12 at 80 % ("repeater-nohang"): 75 % after "too hard", 85 % after "too easy".
 - Finger strength sessions stay at about 2 per week (48–60 h finger recovery).
+
+## Guided bouldering sessions (added 2026-12)
+
+Evidence is limited for session structure. Rest intervals, attempts per problem and 2 vs 3 sessions per week rest on small studies or coaching consensus.
+
+- Rest between limit attempts, 3 min:
+  - Watts et al. 2008 (Int J Exerc Sci 1(2):62-70): 3 min rest kept repeated max hangs better than 1 min. Only 5 subjects.
+  - White & Olsen 2010 (JSCR, doi 10.1519/JSC.0b013e3181cf75bd): elite competition bouldering averaged ~3 attempts per problem, ~29 s per attempt, ~114 s rest.
+- Fill rests with walking or mobility, not easy climbing or hangs. Krupková, Tufano & Baláš 2024 (Front Sports Act Living, doi 10.3389/fspor.2024.1480205): finger performance fell 18 % after walking recovery, versus 27–30 % after easy climbing or hanging.
+- Warm-up: Han et al. 2025 (JSSM, doi 10.52082/jssm.2025.84) found that warm-ups do not raise finger strength. Their role is tissue preparation: pulley bowstringing increases with load (Schweizer 2001, J Biomech).
+- Variety and movement repertoire:
+  - Hacques, Komar & Seifert 2024 (RQES, doi 10.1080/02701367.2023.2300967): learners who chose when to switch routes became more flexible movers.
+  - van Bergen, Orth et al. 2025 (EJSS, doi 10.1002/ejsc.70024): climbing a boulder in many different ways, and movement creativity, were linked to performance.
+  - Medernach et al. 2025 (RQES): elite climbers with routesetting experience made better decisions and used fewer attempts.
+- Recovery after hard bouldering: Gáspari et al. 2024 (Front Sports Act Living, doi 10.3389/fspor.2024.1251047). Grip strength was back after 24 h, but readiness only after ~60 h.
+- Injury risk: Quarmby et al. 2023 (systematic review, doi 10.3389/fspor.2023.1269870). Strong evidence for intensity and previous injury, moderate evidence that bouldering is riskier than other disciplines, conflicting evidence for volume and frequency.
+- Strength training versus climbing: Saeterbakken et al. 2024 (Front Physiol, doi 10.3389/fphys.2024.1461820). Adding finger strength training improved finger strength but not bouldering performance over 5 weeks, so climbing time stays essential.
+- No trial compares 2 against 3 climbing sessions per week.
+
+App rules:
+- Limit session:
+  - targets: current level and the next one;
+  - rest: 3 min timer after each attempt;
+  - change problem at about 5 failed attempts;
+  - suggest stopping after about 60 min.
+- Volume and style session:
+  - 15–20 problems one level below the limit targets;
+  - 90 s rest between problems;
+  - style of the day, plus "climb it another way" drills.
+- Technique session: easy problems with technique drills, chosen when the fingers or general fatigue are not recovered.
+- At most 2 limit sessions in 7 days, and none less than 60 h after the previous one. A third weekly session is volume or technique.
+- The current level goes up automatically after 3 sends of the next level within 60 days.

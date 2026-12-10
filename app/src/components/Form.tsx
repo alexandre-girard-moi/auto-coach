@@ -1,3 +1,5 @@
+import { SCALES, scaleById } from '../data/grades'
+import type { UserProfile } from '../domain/types'
 import type { ReactNode } from 'react'
 import { STRUCTURES } from '../domain/structures'
 import type { PainReport, StructureId } from '../domain/types'
@@ -60,6 +62,38 @@ export function PainPicker({ value, onChange }: { value: PainReport[]; onChange:
           </div>
         </>
       )}
+    </div>
+  )
+}
+
+/** Gym grade scale + current level. Keeps the free-text Font level in sync. */
+export function LevelPicker({ profile, onChange }: { profile: UserProfile; onChange: (patch: Partial<UserProfile>) => void }) {
+  const scale = scaleById(profile.gradeScale)
+  const light = (c: string) => ['#f4f4f4', '#f2d200'].includes(c)
+  return (
+    <div className="field">
+      <span>Ta salle (cotation)</span>
+      <div className="chips">
+        {SCALES.map((s) => (
+          <button key={s.id} className={`chip ${s.id === scale.id ? 'on' : ''}`} onClick={() => onChange({ gradeScale: s.id, currentLevel: s.levels[Math.floor(s.levels.length / 2)].id })}>
+            {s.name}
+          </button>
+        ))}
+      </div>
+      <span style={{ marginTop: 8 }}>Ton niveau actuel (ce que tu réussis en quelques essais)</span>
+      <div className="chips">
+        {scale.levels.map((l) => (
+          <button
+            key={l.id}
+            className="chip"
+            onClick={() => onChange({ currentLevel: l.id, climbingLevel: l.font })}
+            style={{ background: l.color, color: light(l.color) ? '#222' : '#fff', border: profile.currentLevel === l.id ? '3px solid var(--accent, #e07a3f)' : '1px solid #ccc', fontWeight: 700 }}
+          >
+            {l.label}
+          </button>
+        ))}
+      </div>
+      {scale.id !== 'font' && <span className="muted small">≈ {scale.levels.find((l) => l.id === profile.currentLevel)?.font} en cotation Fontainebleau. Le coach remonte ton niveau tout seul quand tu réussis 3 blocs de la couleur au-dessus.</span>}
     </div>
   )
 }

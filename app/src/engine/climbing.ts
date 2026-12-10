@@ -1,0 +1,241 @@
+import { levelAt, levelIndex, scaleById, type GradeLevel } from '../data/grades'
+import type { ActivitySession, BoulderLog, ClimbPlanType, ClimbingSessionType, RecoveryState } from '../domain/types'
+import { hoursBetween, type EngineInput } from './context'
+import { recoveryMap } from './recovery'
+
+/**
+ * Guided bouldering sessions. Evidence (see docs/research.md, "Guided bouldering"):
+ * - rest 3 min between limit attempts, 3 min beats 1 min for repeated max efforts (Watts 2008);
+ *   competition boulderers make ~3-5 attempts per problem (White & Olsen 2010);
+ * - rest is best spent walking or moving other muscles, not easy climbing or hangs (Krupková 2024);
+ * - varied practice and "climb it another way" build the movement repertoire linked to
+ *   performance (Hacques 2024, van Bergen 2025, Medernach 2025);
+ * - readiness to climb hard comes back ~60 h after a hard bouldering day (Gáspari 2024);
+ * - intensity is an injury risk factor (Quarmby 2023): at most 2 limit sessions per week.
+ */
+
+export interface ClimbGuide {
+  type: ClimbPlanType
+  title: string
+  why: string[]
+  warmup: string[]
+  main: string[]
+  cooldown: string[]
+  /** Rest timer after each attempt (s). */
+  restSec: number
+  /** Suggest moving on after this many failed attempts on one boulder. */
+  attemptsPerBoulder: number
+  /** Suggest finishing after this much time in the main block (min). */
+  mainMin: number
+  /** Suggest finishing after this many boulders (volume / technique). */
+  targetBoulders?: number
+  targetLevels: GradeLevel[]
+  restTip: string
+  styleOfDay?: string
+}
+
+export const PLAN_TO_SESSION_TYPE: Record<ClimbPlanType, ClimbingSessionType> = {
+  limit: 'force',
+  volume: 'volume',
+  technique: 'technique',
+}
+
+export const PLAN_LABEL: Record<ClimbPlanType, string> = {
+  limit: 'Bloc limite',
+  volume: 'Volume et styles',
+  technique: 'Technique facile',
+}
+
+const STYLES = [
+  'dévers',
+  'dalle et pieds',
+  'réglettes',
+  'plats et compressions',
+  'mouvements dynamiques',
+  'verticaux techniques',
+]
+
+const realisedClimbs = (input: EngineInput) =>
+  input.sessions
+    .filter((s) => !s.planned && s.type === 'climbing' && new Date(s.date) <= input.now)
+    .sort((a, b) => b.date.localeCompare(a.date))
+
+const isLimit = (s: ActivitySession) =>
+  s.climbing?.plan === 'limit' || (!s.climbing?.plan && ['force', 'puissance', 'mixte'].includes(s.climbing?.sessionType ?? 'force'))
+
+/** Level actually reached: the profile level, raised once 3 boulders of the next level are sent within 60 days. */
+export function effectiveLevel(input: EngineInput): GradeLevel {
+  const scale = scaleById(input.profile.gradeScale)
+  let idx = Math.max(0, levelIndex(scale, input.profile.currentLevel))
+  const sentByLevel = new Map<number, number>()
+  for (const s of realisedClimbs(input)) {
+    if (hoursBetween(s.date, input.now) > 60 * 24 || (s.climbing?.scale ?? scale.id) !== scale.id) continue
+    for (const b of s.climbing?.blocs ?? []) {
+      if (!b.sent) continue
+      const i = levelIndex(scale, b.level)
+      sentByLevel.set(i, (sentByLevel.get(i) ?? 0) + 1)
+    }
+  }
+  while ((sentByLevel.get(idx + 1) ?? 0) >= 3) idx++
+  return levelAt(scale, idx)
+}
+
+/** Which kind of bouldering session today, with the reasons. */
+export function chooseClimbType(input: EngineInput, recovery: RecoveryState[]): { type: ClimbPlanType; reasons: string[] } {
+  const rec = recoveryMap(recovery)
+  const climbs = realisedClimbs(input)
+  const last = climbs[0]
+  const hLast = last ? hoursBetween(last.date, input.now) : Infinity
+  const limitsWeek = climbs.filter((s) => hoursBetween(s.date, input.now) <= 7 * 24 && isLimit(s)).length
+
+  if (rec.fingers.status === 'pain') {
+    return { type: 'technique', reasons: ['Douleur aux doigts signalée : séance technique très facile, ou repos si ça tire.'] }
+  }
+  if (rec.fingers.status === 'fatigued' || rec.fingers.status === 'unavailable' || rec.systemic.status === 'fatigued' || rec.systemic.status === 'unavailable') {
+    return { type: 'technique', reasons: ['Doigts ou fatigue générale pas récupérés : séance technique facile, l’intensité augmente le risque de blessure.'] }
+  }
+  if (last && isLimit(last) && hLast < 60) {
+    return {
+      type: 'volume',
+      reasons: [`Dernière séance limite il y a ${Math.round(hLast)} h : il faut ~60 h pour être prêt à regrimper à fond (Gáspari 2024). Aujourd’hui : volume et styles variés.`],
+    }
+  }
+  if (limitsWeek >= 2) {
+    return { type: 'volume', reasons: ['Déjà 2 séances limite cette semaine : l’intensité est le 1er facteur de blessure en bloc (Quarmby 2023). Volume et styles aujourd’hui.'] }
+  }
+  if (rec.fingers.status === 'partial') {
+    return { type: 'volume', reasons: ['Doigts pas totalement récupérés : volume sur des blocs plus faciles plutôt que du max.'] }
+  }
+  if (last && isLimit(last)) {
+    return { type: 'volume', reasons: ['On alterne : la dernière séance était au max, celle-ci élargit ton répertoire de mouvements.'] }
+  }
+  return {
+    type: 'limit',
+    reasons: ['Doigts frais : séance limite. Essayer des blocs à ton max est ce qui fait le plus progresser en cotation.'],
+  }
+}
+
+export function climbGuide(type: ClimbPlanType, input: EngineInput): ClimbGuide {
+  const scale = scaleById(input.profile.gradeScale)
+  const cur = effectiveLevel(input)
+  const i = levelIndex(scale, cur.id)
+  const font = scale.id === 'font'
+  const lv = (d: number) => levelAt(scale, i + d)
+  const name = (l: GradeLevel) => (font ? l.label : `${l.label.toLowerCase()}s`)
+  const dayIdx = Math.floor(input.now.getTime() / (24 * 3600_000))
+  const style = STYLES[dayIdx % STYLES.length]
+  const restTip = 'Pendant le repos : marche, secoue les bras, mobilité des épaules. Pas de bloc facile ni de suspension, ça récupère moins bien (Krupková 2024).'
+  const warmBase = [
+    '3 min : rotations des épaules, poignets, hanches, quelques squats.',
+    `8–10 min : blocs faciles en montant progressivement (${name(lv(-3))} puis ${name(lv(-2))}).`,
+  ]
+
+  if (type === 'limit') {
+    const targets = font ? [lv(0), lv(1), lv(2)] : [lv(0), lv(1)]
+    return {
+      type,
+      title: PLAN_LABEL.limit,
+      why: [],
+      warmup: [
+        ...warmBase,
+        `5 min : 2–3 blocs ${name(lv(-1))} puis 1–2 mouvements durs sur un ${font ? lv(0).label : lv(0).label.toLowerCase()} (sans forcer).`,
+      ],
+      main: [
+        `Choisis 3 à 5 blocs ${targets.map(name).join(' ou ')} que tu ne réussis pas du premier coup.`,
+        'Après chaque essai, appuie sur Raté ou Réussi : le minuteur de 3 min démarre.',
+        'Vers 5 essais sans progrès sur un bloc : change de bloc (garde-le en projet).',
+        'Arrête quand tu rates des mouvements que tu passais avant : la qualité baisse.',
+      ],
+      cooldown: ['5 min de blocs très faciles ou de marche.', 'Étirements doux des avant-bras.'],
+      restSec: 180,
+      attemptsPerBoulder: 5,
+      mainMin: 60,
+      targetLevels: targets,
+      restTip,
+    }
+  }
+  if (type === 'volume') {
+    const targets = font ? [lv(-2), lv(-1)] : [lv(-1), lv(0)]
+    return {
+      type,
+      title: PLAN_LABEL.volume,
+      why: [],
+      warmup: warmBase,
+      main: [
+        `15–20 blocs ${targets.map(name).join(' et ')}, 1 à 2 essais chacun.`,
+        `Style du jour : ${style}. Va chercher des blocs que tu évites d’habitude.`,
+        'Défi : refais certains blocs d’une 2e façon (autre méthode, autres pieds). Savoir varier ses méthodes est lié au niveau (van Bergen 2025).',
+        'Repos court (1 min 30) : tu dois rester frais, pas finir rincé.',
+      ],
+      cooldown: ['5 min de marche ou blocs très faciles.', 'Étirements doux des avant-bras.'],
+      restSec: 90,
+      attemptsPerBoulder: 2,
+      mainMin: 50,
+      targetBoulders: 18,
+      targetLevels: targets,
+      restTip,
+      styleOfDay: style,
+    }
+  }
+  const targets = [lv(-3), lv(-2)]
+  return {
+    type,
+    title: PLAN_LABEL.technique,
+    why: [],
+    warmup: warmBase.slice(0, 1).concat([`5 min : blocs ${name(lv(-3))}.`]),
+    main: [
+      `Blocs ${targets.map(name).join(' et ')} uniquement, effort facile.`,
+      'Pieds silencieux : pose chaque pied sans bruit.',
+      'Mains qui survolent : marque 1 s au-dessus de la prise avant de la prendre.',
+      'Même bloc, 2 méthodes différentes.',
+    ],
+    cooldown: ['Étirements doux des avant-bras et des épaules.'],
+    restSec: 60,
+    attemptsPerBoulder: 3,
+    mainMin: 40,
+    targetBoulders: 15,
+    targetLevels: targets,
+    restTip,
+  }
+}
+
+export interface Project {
+  label: string
+  level: string
+  attempts: number
+  sessions: number
+  lastDate: string
+}
+
+/** Named boulders tried but not sent in the last 45 days (and not sent since). */
+export function openProjects(input: EngineInput): Project[] {
+  const scale = scaleById(input.profile.gradeScale)
+  const map = new Map<string, Project & { sent: boolean }>()
+  for (const s of [...realisedClimbs(input)].reverse()) {
+    if (hoursBetween(s.date, input.now) > 45 * 24 || (s.climbing?.scale ?? scale.id) !== scale.id) continue
+    for (const b of s.climbing?.blocs ?? []) {
+      const label = b.label?.trim()
+      if (!label) continue
+      const key = `${label.toLowerCase()}|${b.level}`
+      const p = map.get(key) ?? { label, level: b.level, attempts: 0, sessions: 0, lastDate: s.date, sent: false }
+      p.attempts += b.attempts
+      p.sessions += 1
+      p.lastDate = s.date
+      p.sent = p.sent || b.sent
+      map.set(key, p)
+    }
+  }
+  return [...map.values()]
+    .filter((p) => !p.sent)
+    .sort((a, b) => levelIndex(scale, b.level) - levelIndex(scale, a.level) || b.lastDate.localeCompare(a.lastDate))
+    .map(({ sent: _s, ...p }) => p)
+}
+
+/** Summary numbers of a guided session. */
+export function summarizeBlocs(blocs: BoulderLog[], scaleId: string) {
+  const scale = scaleById(scaleId)
+  const attempts = blocs.reduce((t, b) => t + b.attempts, 0)
+  const sent = blocs.filter((b) => b.sent)
+  const hardest = (list: BoulderLog[]) => list.map((b) => b.level).sort((a, b) => levelIndex(scale, b) - levelIndex(scale, a))[0]
+  return { attempts, sends: sent.length, hardestSent: hardest(sent), hardestTried: hardest(blocs) }
+}

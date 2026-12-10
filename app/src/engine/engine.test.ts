@@ -226,3 +226,51 @@ describe('finger test and repeaters (Devise 2022)', () => {
     expect(Math.max(...between.map((s) => (s.kind === 'rest' ? s.sec : 0)))).toBeLessThanOrEqual(150)
   })
 })
+
+describe('guided bouldering', async () => {
+  const { chooseClimbType, climbGuide, effectiveLevel, openProjects } = await import('./climbing')
+  const climb = (id: number, h: number, plan: 'limit' | 'volume' | 'technique', blocs: import('../domain/types').BoulderLog[] = []): ActivitySession => ({
+    id,
+    date: ago(h),
+    type: 'climbing',
+    durationMin: 100,
+    rpe: plan === 'limit' ? 8 : 6,
+    pain: [],
+    climbing: { sessionType: plan === 'limit' ? 'force' : plan, plan, scale: 'climbup', blocs, fingerFeel: 2, forearmFatigue: 3, warmupIncluded: true },
+  })
+  const type = (sessions: ActivitySession[]) => {
+    const inp = input({ sessions })
+    return chooseClimbType(inp, computeRecovery(inp)).type
+  }
+
+  it('fresh climber gets a limit session on red and white (Climb Up)', () => {
+    expect(type([])).toBe('limit')
+    const g = climbGuide('limit', input())
+    expect(g.targetLevels.map((l) => l.id)).toEqual(['rouge', 'blanc'])
+    expect(g.restSec).toBe(180)
+  })
+
+  it('alternates: volume less than 60 h after a limit session, limit again after recovery', () => {
+    expect(type([climb(1, 40, 'limit')])).not.toBe('limit')
+    expect(type([climb(1, 96, 'volume'), climb(2, 200, 'limit')])).toBe('limit')
+  })
+
+  it('never more than 2 limit sessions in 7 days', () => {
+    expect(type([climb(1, 72, 'limit'), climb(2, 150, 'limit')])).toBe('volume')
+  })
+
+  it('levels up after 3 sends of the next colour, and follows named projects', () => {
+    const blocs = [
+      { level: 'blanc', label: 'Toit jaune', attempts: 6, sent: false },
+      { level: 'blanc', attempts: 3, sent: true },
+      { level: 'blanc', attempts: 2, sent: true },
+    ]
+    expect(effectiveLevel(input({ sessions: [climb(1, 100, 'limit', blocs)] })).id).toBe('rouge')
+    const more = [climb(1, 100, 'limit', blocs), climb(2, 300, 'limit', [{ level: 'blanc', attempts: 4, sent: true }])]
+    expect(effectiveLevel(input({ sessions: more })).id).toBe('blanc')
+    const p = openProjects(input({ sessions: more }))
+    expect(p.map((x) => x.label)).toEqual(['Toit jaune'])
+    const sent = [...more, climb(3, 50, 'limit', [{ level: 'blanc', label: 'toit jaune', attempts: 1, sent: true }])]
+    expect(openProjects(input({ sessions: sent }))).toEqual([])
+  })
+})

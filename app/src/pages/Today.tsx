@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { db } from '../db/db'
+import { db, saveProfile } from '../db/db'
 import { EXERCISE_BY_ID } from '../data/exercises'
 import { STRUCTURES, STATUS_LABEL, STRUCTURE_SHORT } from '../domain/structures'
 import type { Focus, RecoveryState } from '../domain/types'
@@ -9,6 +9,8 @@ import { FOCUS_LABEL } from '../engine/generator'
 import { recommend } from '../engine/recommend'
 import { useEngineInput } from '../hooks/useEngine'
 import { loadActive, startWorkout } from '../lib/activeWorkout'
+import { loadClimb } from '../lib/activeClimb'
+import { effectiveLevel, PLAN_LABEL } from '../engine/climbing'
 import { fmtDate } from '../lib/format'
 
 const PICKABLE: Focus[] = ['maxStrength', 'power', 'complementary', 'lightFingers', 'activeRecovery']
@@ -26,8 +28,20 @@ export default function Today() {
     return () => document.removeEventListener('visibilitychange', f)
   }, [])
 
+  // Level-up: 3 boulders of the next colour sent within 60 days.
+  const [levelUp, setLevelUp] = useState<string | undefined>()
+  useEffect(() => {
+    if (!input) return
+    const eff = effectiveLevel({ ...input, now: new Date() })
+    if (eff.id !== input.profile.currentLevel) {
+      void saveProfile({ ...input.profile, currentLevel: eff.id, climbingLevel: eff.font })
+      setLevelUp(eff.label)
+    }
+  }, [input])
+
   const rec = useMemo(() => (input ? recommend({ ...input, now: new Date() }, forced) : undefined), [input, forced, tick])
   const active = loadActive()
+  const activeClimb = loadClimb()
 
   if (!input || !rec) return <p className="muted">Chargement…</p>
 
@@ -61,6 +75,17 @@ export default function Today() {
         <div className="card accent row spread">
           <span>Séance en cours : <b>{active.plan.title}</b></span>
           <Link className="btn btn-primary" to="/workout">Reprendre</Link>
+        </div>
+      )}
+
+      {levelUp && (
+        <div className="card accent">🎉 Niveau suivant : <b>{levelUp}</b>. Tu as réussi 3 blocs de ce niveau, tes séances limite visent maintenant plus haut.</div>
+      )}
+
+      {activeClimb && (
+        <div className="card accent row spread">
+          <span>Séance de bloc en cours</span>
+          <Link className="btn btn-primary" to="/climb">Reprendre</Link>
         </div>
       )}
 
@@ -110,10 +135,17 @@ export default function Today() {
             </button>
           </>
         )}
-        {rec.focus === 'climbing' && (
-          <Link className="btn btn-primary btn-big" style={{ marginTop: 12 }} to="/log/climb">
-            Enregistrer ma séance de bloc
-          </Link>
+        {rec.focus === 'climbing' && rec.climb && (
+          <>
+            <div className="info" style={{ marginTop: 10 }}>
+              <b>Type de séance : {PLAN_LABEL[rec.climb.type]}</b>
+              {rec.climb.reasons.map((r, i) => <p key={i} className="small">{r}</p>)}
+            </div>
+            <Link className="btn btn-primary btn-big" style={{ marginTop: 12 }} to="/climb">
+              {activeClimb ? 'Reprendre la séance de bloc' : 'Commencer la séance guidée'}
+            </Link>
+            <Link className="btn btn-ghost" style={{ marginTop: 6 }} to="/log/climb">Enregistrer sans guidage</Link>
+          </>
         )}
         {rec.option && (
           <div className="info" style={{ marginTop: 12 }}>
@@ -158,7 +190,7 @@ export default function Today() {
       </div>
 
       <div className="row wrap">
-        <Link className="btn grow" to="/log/climb">🧗 Séance de bloc</Link>
+        <Link className="btn grow" to="/climb">🧗 Séance de bloc</Link>
         <Link className="btn grow" to="/log/free">➕ Activité libre</Link>
       </div>
       <div className="row wrap">

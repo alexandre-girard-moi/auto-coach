@@ -6,7 +6,7 @@ import { STRUCTURES, STATUS_LABEL, STRUCTURE_SHORT } from '../domain/structures'
 import type { Focus, RecoveryState } from '../domain/types'
 import { dayKey } from '../engine/context'
 import { FOCUS_LABEL } from '../engine/generator'
-import { recommend } from '../engine/recommend'
+import { recommend, withClimbDays } from '../engine/recommend'
 import { useEngineInput } from '../hooks/useEngine'
 import { loadActive, startWorkout } from '../lib/activeWorkout'
 import { loadClimb } from '../lib/activeClimb'
@@ -56,11 +56,19 @@ export default function Today() {
 
   const today = dayKey(new Date())
   const tomorrow = dayKey(new Date(Date.now() + 86400000))
-  const plannedToday = input.planned.some((p) => p.date === today)
-  const plannedTomorrow = input.planned.some((p) => p.date === tomorrow)
+  // Usual climbing days (Settings) count as planned.
+  const planned = withClimbDays({ ...input, now: new Date() }).planned
+  const plannedToday = planned.some((p) => p.date === today) && noClimb !== today
+  const plannedTomorrow = planned.some((p) => p.date === tomorrow)
   const togglePlan = async (date: string, on: boolean) => {
-    if (on) await db.planned.put({ date })
-    else await db.planned.where('date').equals(date).delete()
+    if (on) {
+      if (date === today) setNoClimbToday(false)
+      await db.planned.put({ date })
+    } else {
+      await db.planned.where('date').equals(date).delete()
+      // A usual climbing day can only be skipped for today.
+      if (date === today && !input.planned.some((p) => p.date === date)) setNoClimbToday(true)
+    }
   }
 
   const pains = rec.recovery.filter((r) => r.pain)

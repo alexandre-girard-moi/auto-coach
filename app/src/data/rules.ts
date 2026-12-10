@@ -41,7 +41,8 @@ const H = (
 
 export const DEFAULT_RULES: Rules = {
   // A stress of 1.0 becomes "available" (< 0.2) after 80% of H.
-  // max: fingers 60 h -> available after 48 h (no hard finger work the day after hard bouldering).
+  // max: fingers 60 h -> a stress of 1.0 is available after 48 h. A 2 h limit session (stress ~1.2)
+  // needs ~50 h, so max finger work uses its own readiness rule (engine/fingers.ts).
   recoveryHours: {
     max: H(60, 48, 54, 60, 54, 48, 36, 36),
     power: H(54, 42, 54, 60, 54, 42, 30, 36),
@@ -50,7 +51,7 @@ export const DEFAULT_RULES: Rules = {
   },
   thresholds: { available: 0.2, partial: 0.45, fatigued: 0.75 },
   minHoursBetweenLightFingers: 6,
-  minHoursFingersAfterHardClimb: 24,
+  minHoursFingersAfterHardClimb: 44,
   acwrWarning: 1.3,
   pullupIncrementKg: 2.5,
   fingerIncrementPct: 3,

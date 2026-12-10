@@ -1,5 +1,5 @@
 import type { Exercise, ExerciseSet, StructureId } from '../domain/types'
-import { clamp, roundTo, type EngineInput } from './context'
+import { clamp, hoursBetween, roundTo, type EngineInput } from './context'
 import { activePain } from './recovery'
 
 export interface Suggestion {
@@ -142,14 +142,6 @@ function suggestWeightedPullup(ex: Exercise, input: EngineInput, hist: SessionPe
   if (pain) return { target: ex.targetMin, loadKg: L, note: 'Douleur signalée : charge maintenue, aucune augmentation.' }
   if (sessionFeel(last) === 'hard') return { target: ex.targetMin, loadKg: L, note: `Jugé trop dur la dernière fois : on reste à ${L} kg.` }
 
-  if (allTop && minRir >= 1) {
-    const jump = minRir >= 4 ? inc * 2 : inc
-    return {
-      target: ex.targetMin,
-      loadKg: L + jump,
-      note: `Toutes les séries à ${ex.targetMax} reps la dernière fois : +${jump} kg, on repart à ${ex.targetMin} reps.`,
-    }
-  }
   if (failed) {
     // Stalled twice in a row at this load -> back off 10%.
     const prev = hist[1]
@@ -162,6 +154,20 @@ function suggestWeightedPullup(ex: Exercise, input: EngineInput, hist: SessionPe
       return { target: ex.targetMax, loadKg: nl, note: `Deux séances difficiles à ${L} kg : on redescend à ${nl} kg pour reconstruire.` }
     }
     return { target: ex.targetMin, loadKg: L, note: `Charge maintenue à ${L} kg : vise ${ex.targetMin} reps propres.` }
+  }
+  // No reps-in-reserve declared: the load does not go up on data never entered.
+  if (!rirs.length) return { target: clamp(Math.min(...reps), ex.targetMin, ex.targetMax), loadKg: L, note: 'Indique tes reps en réserve pour que la charge monte.' }
+  if (allTop && minRir >= 1) {
+    // Cap: at most +2.5 kg over the lowest load of the last 7 days.
+    const recent = hist.filter((h) => hoursBetween(h.date, input.now) <= 7 * 24).map((h) => mode(h.sets.map((x) => x.loadKg ?? 0)) ?? 0)
+    const room = Math.min(...recent, L) + 2.5 - L
+    const jump = Math.min(minRir >= 4 ? inc * 2 : inc, room)
+    if (jump <= 0) return { target: ex.targetMin, loadKg: L, note: `Plafond de +2,5 kg par semaine atteint : on reste à ${L} kg.` }
+    return {
+      target: ex.targetMin,
+      loadKg: L + jump,
+      note: `Toutes les séries à ${ex.targetMax} reps la dernière fois : +${jump} kg, on repart à ${ex.targetMin} reps.`,
+    }
   }
   const best = Math.min(...reps)
   return {
@@ -199,15 +205,41 @@ export function lastFingerTest(input: EngineInput): { date: string; byVariant: R
   return { date: t.date, byVariant }
 }
 
+type HangOutcome = 'clean' | 'ok' | 'failed'
+
+const variantSets = (h: SessionPerf, v: string) => h.sets.filter((s) => (s.variant ?? '') === v && s.loadKg != null)
+const variantLoad = (h: SessionPerf, v: string) => Math.max(...variantSets(h, v).map((s) => s.loadKg!))
+
+/**
+ * How a timed finger exercise went for one grip, from what was really held:
+ * - failed: a set let go before 80 % of the target time, or the session was declared too hard;
+ * - clean: every planned set done and each held to the end (0.5 s tolerance);
+ * - ok: anything in between (e.g. session cut short).
+ */
+export function hangOutcome(ex: Exercise, h: SessionPerf, v: string): HangOutcome {
+  const sets = variantSets(h, v)
+  const held = (s: ExerciseSet) => s.durationSec ?? ex.targetMin
+  if (sessionFeel(h) === 'hard' || sets.some((s) => held(s) < 0.8 * ex.targetMin)) return 'failed'
+  const planned = Math.max(...h.sets.map((s) => s.plannedSets ?? ex.defaultSets))
+  if (h.sets.length >= planned && sets.every((s) => held(s) >= ex.targetMin - 0.5)) return 'clean'
+  return 'ok'
+}
+
 /**
  * Current max finger strength per grip (kg pulled): the last test, or an estimate from
- * max hangs done since (load / 85 %) if they show more.
+ * clean max-hang sessions done since (load / 85 %) if they show more.
  */
 export function fingerReference(input: EngineInput): Record<string, number> | undefined {
   const test = lastFingerTest(input)
   const ref: Record<string, number> = { ...(test?.byVariant ?? {}) }
+  const hang = input.exercises.find((e) => e.id === 'max-nohang')
   const since = measuredOnly(exerciseHistory(input, 'max-nohang')).filter((h) => !test || h.date > test.date)
-  for (const [k, v] of Object.entries(lastLoadByVariant(since))) ref[k] = Math.max(ref[k] ?? 0, roundTo(v / MAXHANG_PCT, 0.5))
+  if (hang) {
+    for (const v of new Set(since.flatMap((h) => h.sets.map((s) => s.variant ?? '')))) {
+      const clean = since.find((h) => variantSets(h, v).length && hangOutcome(hang, h, v) === 'clean')
+      if (clean) ref[v] = Math.max(ref[v] ?? 0, roundTo(variantLoad(clean, v) / MAXHANG_PCT, 0.5))
+    }
+  }
   return Object.keys(ref).length ? ref : undefined
 }
 
@@ -230,10 +262,11 @@ function suggestRepeater(ex: Exercise, input: EngineInput, hist: SessionPerf[], 
   const last = hist[0]
   if (pain) return { target: ex.targetMin, loadByVariant: last ? lastLoadByVariant([last]) : undefined, note: 'Douleur signalée : charge maintenue.' }
   if (!ref) return { target: ex.targetMin, note: 'Pas encore de test : intensité à la sensation (7/10 au début, dur à la fin).' }
-  const feel = last ? sessionFeel(last) : 'ok'
+  const droppedEarly = !!last && last.sets.some((x) => x.reps != null && x.reps < 8)
+  const feel = last ? (droppedEarly ? 'hard' : sessionFeel(last)) : 'ok'
   const pct = feel === 'hard' ? 0.75 : feel === 'easy' ? 0.85 : REPEATER_PCT
   const note =
-    feel === 'hard' ? 'Trop dur la dernière fois : 75 % de ta force max.' : feel === 'easy' ? 'Trop facile la dernière fois : 85 % de ta force max.' : '80 % de ta force max testée.'
+    feel === 'hard' ? (droppedEarly ? 'Lâché avant 8 répétitions la dernière fois : 75 % de ta force max.' : 'Trop dur la dernière fois : 75 % de ta force max.') : feel === 'easy' ? 'Trop facile la dernière fois : 85 % de ta force max.' : '80 % de ta force max testée.'
   return { target: ex.targetMin, loadByVariant: scaled(ref, pct), note }
 }
 
@@ -253,13 +286,43 @@ function suggestMaxNohang(ex: Exercise, input: EngineInput, hist: SessionPerf[],
   }
   const loads = lastLoadByVariant(measured)
   if (pain) return { target: ex.targetMin, loadByVariant: loads, note: 'Douleur signalée : charge maintenue.' }
-  // Increase only if the last 2 measured sessions were complete and comfortable.
-  const ok = (h: SessionPerf) =>
-    h.sets.length >= ex.defaultSets && h.sets.every((s) => (s.durationSec ?? 0) >= ex.targetMin && (s.rpe ?? 8) <= 8)
-  if (measured.length >= 2 && ok(measured[0]) && ok(measured[1])) {
-    const f = 1 + input.rules.fingerIncrementPct / 100
-    const up = Object.fromEntries(Object.entries(loads).map(([k, v]) => [k, roundTo(v * f, 0.5)]))
-    return { target: ex.targetMin, loadByVariant: up, note: `Deux séances propres : +${input.rules.fingerIncrementPct} % de charge.` }
+  // Per grip, from what was really held (see hangOutcome). No increase on undeclared data.
+  const pct = input.rules.fingerIncrementPct / 100
+  const out: Record<string, number> = {}
+  const notes: string[] = []
+  for (const [v, L0] of Object.entries(loads)) {
+    const hv = measured.filter((h) => variantSets(h, v).length)
+    const L = hv.length ? variantLoad(hv[0], v) : L0
+    const o0 = hv[0] ? hangOutcome(ex, hv[0], v) : 'ok'
+    const o1 = hv[1] ? hangOutcome(ex, hv[1], v) : undefined
+    let next = L
+    let note: string
+    if (o0 === 'failed' && o1 === 'failed') {
+      next = roundTo(L * 0.95, 0.5)
+      note = 'deux séances difficiles : −5 % pour repartir propre'
+    } else if (o0 === 'failed') {
+      note = 'lâché avant la fin ou trop dur : on consolide'
+    } else if (o0 === 'clean' && sessionFeel(hv[0]) === 'easy' && !(hv[1] && sessionFeel(hv[1]) === 'easy')) {
+      next = roundTo(L * 1.05, 0.5)
+      note = 'trop facile : +5 %'
+    } else if (o0 === 'clean' && o1 === 'clean' && variantLoad(hv[1], v) === L) {
+      next = roundTo(L * (1 + pct), 0.5)
+      note = `deux séances propres : +${input.rules.fingerIncrementPct} %`
+    } else {
+      note = o0 === 'clean' ? 'une séance propre de plus à cette charge avant d’augmenter' : 'séance incomplète : charge maintenue'
+    }
+    // Cap: never more than +5 % above the lowest load of the last 21 days (unless a new test).
+    if (next > L) {
+      const recent = hv.filter((h) => hoursBetween(h.date, input.now) <= 21 * 24).map((h) => variantLoad(h, v))
+      const floor = recent.length ? Math.min(...recent) : L
+      const cap = Math.floor(floor * 1.05 * 2) / 2
+      if (next > cap) {
+        next = Math.max(L, cap)
+        note = 'plafond de +5 % sur 3 semaines atteint : charge maintenue'
+      }
+    }
+    out[v] = next
+    notes.push(`${v} : ${note}`)
   }
-  return { target: ex.targetMin, loadByVariant: loads, note: 'Charge maintenue : consolide avant d’augmenter.' }
+  return { target: ex.targetMin, loadByVariant: out, note: notes.join(' · ') + '.' }
 }

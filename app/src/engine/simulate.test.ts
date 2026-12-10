@@ -29,7 +29,7 @@ it('6-week simulation stays balanced and safe', () => {
       const sid = id++
       sessions.push({ id: sid, date: now.toISOString(), type: r.focus === 'lightFingers' ? 'fingersLight' : 'training', focus: r.focus, durationMin: r.plan.estimatedMin, rpe: r.focus === 'lightFingers' || r.focus === 'activeRecovery' ? 3 : 8, pain: [] })
       for (const s of r.plan.steps) if (s.kind === 'work' && s.setNumber > 0)
-        sets.push({ sessionId: sid, exerciseId: s.exerciseId, setNumber: s.setNumber, reps: s.mode === 'reps' ? 5 : s.repeats, durationSec: s.mode === 'time' ? s.target : undefined, loadKg: s.loadKg, rir: 1, variant: s.variant })
+        sets.push({ sessionId: sid, exerciseId: s.exerciseId, setNumber: s.setNumber, reps: s.mode === 'reps' ? 5 : s.repeats, durationSec: s.mode === 'time' ? s.target : undefined, loadKg: s.loadKg, variant: s.variant, plannedSets: s.totalSets })
       const main = r.plan.blocks.filter((b) => !['warmup-general', 'scap-pullup'].includes(b.main)).map((b) => b.main).join('+')
       const pull = r.plan.steps.find((s) => s.kind === 'work' && s.exerciseId === 'weighted-pullup' && s.setNumber === 1)
       line += ` ${r.plan.estimatedMin}min ${main}${pull && pull.kind === 'work' ? ` @${pull.loadKg}kg x${pull.target}` : ''}`
@@ -72,7 +72,7 @@ it('auto climbing days: about 2 climbs a week, never right after heavy work', ()
       const sid = id++
       sessions.push({ id: sid, date: now.toISOString(), type: r.focus === 'lightFingers' ? 'fingersLight' : 'training', focus: r.focus, durationMin: r.plan.estimatedMin, rpe: r.focus === 'lightFingers' || r.focus === 'activeRecovery' ? 3 : 8, pain: [] })
       for (const s of r.plan.steps) if (s.kind === 'work' && s.setNumber > 0)
-        sets.push({ sessionId: sid, exerciseId: s.exerciseId, setNumber: s.setNumber, reps: s.mode === 'reps' ? 5 : s.repeats, durationSec: s.mode === 'time' ? s.target : undefined, loadKg: s.loadKg, rir: 1, variant: s.variant })
+        sets.push({ sessionId: sid, exerciseId: s.exerciseId, setNumber: s.setNumber, reps: s.mode === 'reps' ? 5 : s.repeats, durationSec: s.mode === 'time' ? s.target : undefined, loadKg: s.loadKg, variant: s.variant, plannedSets: s.totalSets })
     }
     foci.push(r.focus)
   }

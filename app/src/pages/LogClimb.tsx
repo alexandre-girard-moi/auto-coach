@@ -7,23 +7,26 @@ import { LevelChip } from './ClimbSession'
 import type { ActivitySession, ClimbingSessionType, PainReport } from '../domain/types'
 import { dayKey } from '../engine/context'
 import { ChipPicker, PainPicker, range } from '../components/Form'
+import { buildClimbSession } from '../lib/climbLog'
 import { toLocalInput } from '../lib/format'
 
 const TYPES: { id: ClimbingSessionType; label: string; hint: string }[] = [
-  { id: 'force', label: 'Force', hint: 'Blocs durs, essais exigeants' },
+  { id: 'force', label: 'Limite', hint: 'Blocs durs à ton max, plusieurs essais' },
+  { id: 'volume', label: 'Volume', hint: 'Beaucoup de blocs plus faciles' },
+  { id: 'technique', label: 'Technique', hint: 'Blocs faciles, travail du geste' },
+  { id: 'mixte', label: 'Mixte', hint: 'Essais durs puis volume' },
   { id: 'puissance', label: 'Puissance', hint: 'Jetés, mouvements explosifs' },
-  { id: 'volume', label: 'Volume', hint: 'Beaucoup de blocs, intensité modérée' },
-  { id: 'technique', label: 'Technique', hint: 'Faible intensité' },
-  { id: 'mixte', label: 'Mixte', hint: 'Plusieurs objectifs' },
 ]
 
 export default function LogClimb() {
   const nav = useNavigate()
   const { id } = useParams()
+  const [existing, setExisting] = useState<ActivitySession | undefined>()
   const [date, setDate] = useState(toLocalInput(new Date(Date.now() - 2 * 3600_000)))
   const [duration, setDuration] = useState(120)
-  const [type, setType] = useState<ClimbingSessionType>('force')
-  const [rpe, setRpe] = useState(8)
+  // No silent default: the type drives recovery, so the user picks it (one tap).
+  const [type, setType] = useState<ClimbingSessionType | undefined>()
+  const [rpe, setRpe] = useState(7)
   const profile = useLiveQuery(getProfile)
   const [grade, setGrade] = useState<string | undefined>()
   const [scaleId, setScaleId] = useState<string | undefined>()
@@ -39,6 +42,7 @@ export default function LogClimb() {
     if (!id) return
     void db.sessions.get(Number(id)).then((s) => {
       if (!s) return
+      setExisting(s)
       setDate(toLocalInput(s.date))
       setDuration(s.durationMin)
       setRpe(s.rpe)
@@ -59,30 +63,29 @@ export default function LogClimb() {
 
   const scale = scaleById(scaleId ?? profile?.gradeScale)
   const curGrade = grade ?? profile?.currentLevel
+  const guided = !!existing?.climbing?.blocs?.length
 
   const save = async () => {
+    if (!type) return
     const iso = new Date(date).toISOString()
-    const s: ActivitySession = {
-      ...(id ? { id: Number(id) } : {}),
-      date: iso,
-      type: 'climbing',
-      focus: 'climbing',
-      durationMin: duration,
-      rpe,
-      fatigueAfter: fatigue,
-      pain,
-      notes: notes || undefined,
-      climbing: {
-        sessionType: type,
-        gradeMax: grade ?? profile?.currentLevel,
+    const s = buildClimbSession(
+      {
+        date: iso,
+        durationMin: duration,
+        type,
+        rpe,
+        fatigueAfter: fatigue,
+        pain,
+        notes,
+        gradeMax: curGrade,
         scale: scale.id,
         attempts: attempts === '' ? undefined : attempts,
         sends: sends === '' ? undefined : sends,
         fingerFeel,
         forearmFatigue: forearm,
-        warmupIncluded: true,
       },
-    }
+      existing,
+    )
     await db.sessions.put(s)
     await db.planned.where('date').equals(dayKey(iso)).delete()
     nav(-1)
@@ -95,32 +98,51 @@ export default function LogClimb() {
         <span>Début</span>
         <input type="datetime-local" value={date} onChange={(e) => setDate(e.target.value)} />
       </label>
-      <ChipPicker label="Durée totale (min), échauffement compris" options={[60, 90, 120, 150, 180]} value={duration} onChange={setDuration} />
+      <div className="field">
+        <span>Durée totale (min), échauffement compris</span>
+        <div className="stepper">
+          <button onClick={() => setDuration((d) => Math.max(5, d - 5))}>−</button>
+          <div className="val">{duration} min</div>
+          <button onClick={() => setDuration((d) => d + 5)}>+</button>
+        </div>
+      </div>
       <ChipPicker
         label="Type de séance"
         options={TYPES.map((t) => t.id)}
-        value={type}
+        value={type as ClimbingSessionType}
         onChange={setType}
         render={(t) => TYPES.find((x) => x.id === t)!.label}
       />
-      <p className="muted small">{TYPES.find((t) => t.id === type)?.hint}. L’échauffement sur blocs faciles ne rend pas la séance légère.</p>
+      {type ? (
+        <p className="muted small">{TYPES.find((t) => t.id === type)?.hint}. L’échauffement sur blocs faciles ne rend pas la séance légère.</p>
+      ) : (
+        <p className="warn small">Choisis le type de séance : il compte pour la récupération de tes doigts.</p>
+      )}
       <ChipPicker label="Intensité globale (RPE)" options={range(1, 10)} value={rpe} onChange={setRpe} />
-      <div className="field">
-        <span className="muted small">Bloc le plus dur travaillé</span>
-        <div className="chips">
-          {scale.levels.map((l) => <LevelChip key={l.id} level={l} on={curGrade === l.id} onClick={() => setGrade(l.id)} />)}
-        </div>
-      </div>
-      <div className="row">
-        <label className="field grow">
-          <span>Essais (approx.)</span>
-          <input type="number" inputMode="numeric" value={attempts} onChange={(e) => setAttempts(e.target.value === '' ? '' : Number(e.target.value))} />
-        </label>
-        <label className="field grow">
-          <span>Blocs réussis</span>
-          <input type="number" inputMode="numeric" value={sends} onChange={(e) => setSends(e.target.value === '' ? '' : Number(e.target.value))} />
-        </label>
-      </div>
+      {guided ? (
+        <p className="muted small">
+          Séance guidée : {existing?.climbing?.blocs?.length} blocs, {existing?.climbing?.sends ?? 0} réussis, {existing?.climbing?.attempts ?? 0} essais (conservés).
+        </p>
+      ) : (
+        <>
+          <div className="field">
+            <span className="muted small">Bloc le plus dur travaillé</span>
+            <div className="chips">
+              {scale.levels.map((l) => <LevelChip key={l.id} level={l} on={curGrade === l.id} onClick={() => setGrade(l.id)} />)}
+            </div>
+          </div>
+          <div className="row">
+            <label className="field grow">
+              <span>Essais (approx.)</span>
+              <input type="number" inputMode="numeric" value={attempts} onChange={(e) => setAttempts(e.target.value === '' ? '' : Number(e.target.value))} />
+            </label>
+            <label className="field grow">
+              <span>Blocs réussis</span>
+              <input type="number" inputMode="numeric" value={sends} onChange={(e) => setSends(e.target.value === '' ? '' : Number(e.target.value))} />
+            </label>
+          </div>
+        </>
+      )}
       <ChipPicker label="Sensations doigts (1 = top, 5 = douloureux)" options={range(1, 5)} value={fingerFeel} onChange={setFingerFeel} />
       <ChipPicker label="Fatigue avant-bras (1–5)" options={range(1, 5)} value={forearm} onChange={setForearm} />
       <ChipPicker label="Fatigue générale après (1–5)" options={range(1, 5)} value={fatigue} onChange={setFatigue} />
@@ -129,7 +151,7 @@ export default function LogClimb() {
         <span>Commentaire</span>
         <textarea value={notes} onChange={(e) => setNotes(e.target.value)} />
       </label>
-      <button className="btn-primary btn-big" onClick={save}>Enregistrer</button>
+      <button className="btn-primary btn-big" onClick={save} disabled={!type}>Enregistrer</button>
       {id && (
         <button className="btn-danger" onClick={async () => { if (confirm('Supprimer définitivement cette séance ?')) { await deleteSession(Number(id)); nav(-1) } }}>
           Supprimer la séance

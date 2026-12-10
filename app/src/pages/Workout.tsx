@@ -13,6 +13,8 @@ import { useLiveQuery } from 'dexie-react-hooks'
 type TimedPhase = { phase: 'ready' | 'hang' | 'between'; rep: number; endAt: number }
 
 const READY_SEC = 5
+/** Timed finger exercises where the held time drives the progression. */
+const FINGER_TIMED = ['max-nohang', 'repeater-nohang', 'finger-test']
 
 export default function Workout() {
   const nav = useNavigate()
@@ -81,6 +83,12 @@ export default function Workout() {
   return <Player aw={aw} profile={profile} known={known} update={update} onFinish={() => setFinishing(true)} />
 }
 
+/** Main strength set in reps whose reps-in-reserve drive the load progression. */
+function isRirSet(l: { exerciseId: string; setNumber: number; skipped?: boolean }) {
+  const e = EXERCISE_BY_ID[l.exerciseId]
+  return !l.skipped && l.setNumber > 0 && e?.rir != null && e.mode === 'reps' && (e.category === 'maxStrength' || e.category === 'power')
+}
+
 function effectiveStep(aw: ActiveWorkout, i: number): WorkoutStep {
   const s = aw.plan.steps[i]
   if (s?.kind === 'work' && s.setNumber > 0 && aw.loadOverride[s.exerciseId] != null) {
@@ -115,6 +123,8 @@ function Player({
   const [paused, setPaused] = useState<number | null>(null) // remaining ms when paused
   const [reps, setReps] = useState(0)
   const [assist, setAssist] = useState<string>('')
+  // RIR chosen on the "Série faite" screen (no preselection).
+  const [pendingRir, setPendingRir] = useState<number | null>(null)
   const announced = useRef<string>('')
   const [showHow, setShowHow] = useState(false)
   const [restHow, setRestHow] = useState(false)
@@ -155,6 +165,7 @@ function Player({
       setShowHow(isNew(step.exerciseId))
       setReps(step.target)
       setAssist('')
+      setPendingRir(null)
       const d = describeStep(step, profile.bodyweightKg)
       say(d.speech)
       if (step.mode === 'time') setTimed({ phase: 'ready', rep: 1, endAt: Date.now() + READY_SEC * 1000 })
@@ -204,10 +215,12 @@ function Player({
         assistKg,
         variant: step.variant,
         level: step.level,
+        plannedSets: step.setNumber > 0 ? step.totalSets : undefined,
+        rir: pendingRir ?? undefined,
         ...extra,
       }
     },
-    [step, reps, assist, profile.bodyweightKg],
+    [step, reps, assist, profile.bodyweightKg, pendingRir],
   )
 
   // --- rest countdown ---
@@ -261,6 +274,20 @@ function Player({
     }
   }, [now, timed, step, paused, bip, voice, advance, workLog])
 
+  // What was really held when the user lets go before the end of a timed finger set.
+  const heldNow = (): Partial<ActiveWorkout['logs'][number]> => {
+    if (step.kind !== 'work' || !timed) return { durationSec: 0, reps: 0 }
+    const leftSec = Math.max(0, (pausedLeft ?? (timed.endAt - Date.now()) / 1000))
+    const repeats = step.repeats ?? 1
+    if (repeats > 1) {
+      // Repeaters: count the reps fully completed.
+      // timed.rep is the rep in progress (or the next one during the short rest).
+      return { reps: Math.max(0, timed.rep - 1), durationSec: step.target }
+    }
+    if (timed.phase !== 'hang') return { durationSec: 0 }
+    return { durationSec: Math.round(Math.max(0, step.target - leftSec)) }
+  }
+
   const closeHow = () => {
     setShowHow(false)
     if (pausedByHow.current && paused != null) {
@@ -282,13 +309,20 @@ function Player({
   }
 
   // RIR for the last main loadable/reps set, asked during the following rest.
-  const lastLog = aw.logs[aw.logs.length - 1]
-  const lastEx = lastLog ? EXERCISE_BY_ID[lastLog.exerciseId] : undefined
-  const askRir = step.kind === 'rest' && lastLog && !lastLog.skipped && lastLog.setNumber > 0 && lastEx?.rir != null && lastEx.mode === 'reps' && (lastEx.category === 'maxStrength' || lastEx.category === 'power')
+  // (the latest main set among the last logs: a filler may have been done since).
+  const rirIdx = (() => {
+    for (let i = aw.logs.length - 1; i >= Math.max(0, aw.logs.length - 3); i--) {
+      const l = aw.logs[i]
+      if (isRirSet(l)) return i
+    }
+    return -1
+  })()
+  const lastLog = rirIdx >= 0 ? aw.logs[rirIdx] : undefined
+  const askRir = step.kind === 'rest' && !!lastLog
   const setRir = (rir: number) =>
     update((w) => {
       const logs = [...w.logs]
-      logs[logs.length - 1] = { ...logs[logs.length - 1], rir }
+      logs[rirIdx] = { ...logs[rirIdx], rir }
       return { ...w, logs }
     })
 
@@ -392,7 +426,7 @@ function Player({
               <div className="small muted">Combien de reps tu avais encore en réserve ?</div>
               <div className="chips" style={{ marginTop: 6 }}>
                 {[0, 1, 2, 3, 4].map((r) => (
-                  <button key={r} className={`chip ${lastLog.rir === r ? 'on' : ''}`} onClick={() => setRir(r)}>
+                  <button key={r} className={`chip ${lastLog!.rir === r ? 'on' : ''}`} onClick={() => setRir(r)}>
                     {r === 4 ? '4+' : r}
                   </button>
                 ))}
@@ -448,7 +482,11 @@ function Player({
                   <input inputMode="decimal" value={assist} onChange={(e) => setAssist(e.target.value)} placeholder="ex. 42" />
                 </label>
               )}
-              <button onClick={() => advance(workLog())}>Valider maintenant</button>
+              {ex && FINGER_TIMED.includes(ex.id) && step.setNumber > 0 ? (
+                <button onClick={() => advance(workLog(heldNow()))}>J’ai lâché</button>
+              ) : (
+                <button onClick={() => advance(workLog())}>Valider maintenant</button>
+              )}
             </>
           ) : (
             <>
@@ -466,6 +504,18 @@ function Player({
                 <div className="val">{reps}</div>
                 <button onClick={() => setReps((r) => r + 1)}>+</button>
               </div>
+              {!step.filler && isRirSet(step) && (
+                <>
+                  <div className="muted small" style={{ textAlign: 'center' }}>En réserve (reps que tu aurais encore pu faire)</div>
+                  <div className="chips" style={{ justifyContent: 'center' }}>
+                    {[0, 1, 2, 3, 4].map((r) => (
+                      <button key={r} className={`chip ${pendingRir === r ? 'on' : ''}`} onClick={() => setPendingRir(r)}>
+                        {r === 4 ? '4+' : r}
+                      </button>
+                    ))}
+                  </div>
+                </>
+              )}
               {fillerEnd != null && (
                 <div className="big-timer" style={{ fontSize: '3rem' }}>{fmtClock(pausedLeft ?? (fillerEnd - now) / 1000)}</div>
               )}
@@ -503,6 +553,13 @@ function Summary({ aw, bw, onSaved, onBack }: { aw: ActiveWorkout; bw: number; o
   const missingTest = aw.logs.map((l, i) => ({ l, i })).filter(({ l }) => l.exerciseId === 'finger-test' && l.setNumber > 0 && !l.skipped && l.loadKg == null)
   const [testScale, setTestScale] = useState<Record<number, string>>({})
 
+  // Last main set in reps without reps-in-reserve: asked here (the load only goes up with it).
+  const lastRirIdx = (() => {
+    for (let i = aw.logs.length - 1; i >= 0; i--) if (isRirSet(aw.logs[i])) return aw.logs[i].rir == null ? i : -1
+    return -1
+  })()
+  const [lastRir, setLastRir] = useState<number | null>(null)
+
   const save = async () => {
     const pain: PainReport[] = painZones.map((structure) => ({ structure, level: painLevel }))
     await saveSessionWithSets(
@@ -516,12 +573,14 @@ function Summary({ aw, bw, onSaved, onBack }: { aw: ActiveWorkout; bw: number; o
         fatigueAfter: fatigue,
         pain,
         notes: notes || undefined,
+        preClimb: aw.plan.kind === 'preClimb' || undefined,
       },
       // warm-up sets (setNumber 0) are not stored: they would distort progression
       aw.logs
         .map((l, i) => {
           const v = testScale[i] != null && testScale[i] !== '' ? Number(testScale[i].replace(',', '.')) : NaN
-          return Number.isNaN(v) ? l : { ...l, assistKg: v, loadKg: Math.round((bw - v) * 10) / 10 }
+          const withScale = Number.isNaN(v) ? l : { ...l, assistKg: v, loadKg: Math.round((bw - v) * 10) / 10 }
+          return i === lastRirIdx && lastRir != null ? { ...withScale, rir: lastRir } : withScale
         })
         .filter((l) => l.setNumber > 0)
         .map((l) => ({ ...l, feel: feels[l.exerciseId] ?? 'ok' })),
@@ -535,6 +594,17 @@ function Summary({ aw, bw, onSaved, onBack }: { aw: ActiveWorkout; bw: number; o
       <h1>Bilan de séance</h1>
       <p className="muted">{aw.plan.title} · {doneSets} séries réalisées{unfinished ? ' (séance terminée avant la fin)' : ''}</p>
       {unfinished && <button onClick={onBack}>← Revenir à la séance</button>}
+      {lastRirIdx >= 0 && (
+        <div className="card">
+          <div className="small">Dernière série de {EXERCISE_BY_ID[aw.logs[lastRirIdx].exerciseId]?.name.toLowerCase()} : combien de reps en réserve ?</div>
+          <div className="chips" style={{ marginTop: 6 }}>
+            {[0, 1, 2, 3, 4].map((r) => (
+              <button key={r} className={`chip ${lastRir === r ? 'on' : ''}`} onClick={() => setLastRir(r)}>{r === 4 ? '4+' : r}</button>
+            ))}
+          </div>
+          <div className="muted small">Sans cette info, la charge ne monte pas.</div>
+        </div>
+      )}
       {missingTest.length > 0 && (
         <div className="card">
           <div className="muted small">Test de force : lecture la plus basse de la balance (kg)</div>

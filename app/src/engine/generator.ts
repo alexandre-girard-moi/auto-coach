@@ -13,6 +13,7 @@ import { hoursBetween, type EngineInput } from './context'
 import { exerciseHistory, fingerReference, FINGER_TEST_EVERY_DAYS, lastFingerTest, suggest, type Suggestion } from './progression'
 import { deloadStatus } from './periodization'
 import { recoveryMap } from './recovery'
+import { FINGER_MAX_IDS, fingerMaxBlocker, lastHardClimbHours } from './fingers'
 
 export const FOCUS_LABEL: Record<Focus, string> = {
   climbing: 'Séance d’escalade',
@@ -65,6 +66,8 @@ interface Ctx {
   exercises: Exercise[]
   byId: Record<string, Exercise>
   usable: (ex: Exercise, allowManual?: boolean) => boolean
+  /** Why an exercise cannot be done now (recovery, pain, finger readiness), null if it can. */
+  blocker: (ex: Exercise) => string | null
   lastDone: (id: string) => number // hours since, Infinity if never
 }
 
@@ -74,16 +77,22 @@ function makeCtx(input: EngineInput, recovery: RecoveryState[]): Ctx {
   const disabled = new Set(input.profile.disabledExercises)
   const byId = Object.fromEntries(input.exercises.map((e) => [e.id, e]))
   const cache = new Map<string, number>()
+  // Max finger work has its own readiness rule (engine/fingers.ts); other structures use the generic one.
+  const blocker = (ex: Exercise) =>
+    FINGER_MAX_IDS.includes(ex.id)
+      ? fingerMaxBlocker(input, rec, ex.id) ?? exerciseBlocker(ex, { ...rec, fingers: { ...rec.fingers, status: 'available' } })
+      : exerciseBlocker(ex, rec)
   return {
     input,
     rec,
     exercises: input.exercises,
     byId,
+    blocker,
     usable: (ex, allowManual = false) =>
       (allowManual || !ex.manualOnly) &&
       !disabled.has(ex.id) &&
       ex.equipment.every((e) => eq.has(e) || e === 'floor' || (e === 'pullupBar' && ex.pentaHangOk && eq.has('pentaHang'))) &&
-      exerciseBlocker(ex, rec) === null,
+      blocker(ex) === null,
     lastDone: (id) => {
       if (!cache.has(id)) {
         const h = exerciseHistory(input, id)[0]
@@ -321,9 +330,7 @@ export function generatePlan(focus: Focus, input: EngineInput, recovery: Recover
   if (focus === 'maxStrength') {
     const fingers = chooseFingerMax(ctx, b)
     const pull = ctx.usable(ex('weighted-pullup')) ? ex('weighted-pullup') : ctx.usable(ex('archer-pullup'), true) ? ex('archer-pullup') : undefined
-    const hardClimbH = lastHardClimbHours(input)
-    const fingersOk =
-      fingers && ctx.usable(fingers, true) && hardClimbH >= input.rules.minHoursFingersAfterHardClimb
+    const fingersOk = fingers && ctx.usable(fingers, true)
     if (!pull && !fingersOk) {
       const why = exerciseBlocker(ex('weighted-pullup'), ctx.rec)
       return { reason: why ? `Pas de force max possible aujourd’hui : ${why}.` : 'Pas de force max possible aujourd’hui (exercice désactivé ou matériel manquant).' }
@@ -357,11 +364,9 @@ export function generatePlan(focus: Focus, input: EngineInput, recovery: Recover
       b.paired(fingers, fingerSets, pickFillers(ctx, fingers, fingers.restSec >= 300 ? 3 : 2))
       b.notes.push('Doigts avant le tirage : la qualité des suspensions passe en premier.')
       if (pullSets) b.rest(120, pull!.name)
-    } else if (fingers && ctx.usable(fingers, true) === false) {
-      const why = exerciseBlocker(fingers, ctx.rec)
+    } else if (fingers) {
+      const why = ctx.blocker(fingers)
       if (why) b.notes.push(`Pas de doigts en force aujourd’hui (${why}).`)
-    } else if (fingers && hardClimbH < input.rules.minHoursFingersAfterHardClimb) {
-      b.notes.push('Pas de doigts en force : séance de bloc intense il y a moins de 24 h.')
     }
     if (pullSets && pull) b.paired(pull, pullSets, pickFillers(ctx, pull), pull.loadable)
     b.trimTrailingRest()
@@ -448,11 +453,13 @@ export function generatePreClimb(input: EngineInput, recovery: RecoveryState[]):
   const fingers = ctx.byId['max-nohang']
   if (!fingers || !ctx.usable(fingers)) return undefined
   if (lastHardClimbHours(input) < 48) return undefined
+  // Deload week: no extra finger exposure.
+  if (deloadStatus(input).active) return undefined
   const b = new Builder(ctx)
   b.paired(fingers, 3, [])
   b.trimTrailingRest()
   b.notes.push('À faire après ton échauffement sur blocs faciles, avant les essais durs. Puis 10–15 min de transition avant tes blocs max.')
-  return finish(b, 'maxStrength', 'Doigts avant de grimper')
+  return { ...finish(b, 'maxStrength', 'Doigts avant de grimper'), kind: 'preClimb' }
 }
 
 function finish(b: Builder, focus: Focus, title: string): WorkoutPlan {
@@ -466,10 +473,4 @@ function finish(b: Builder, focus: Focus, title: string): WorkoutPlan {
   }
 }
 
-export function lastHardClimbHours(input: EngineInput): number {
-  const hard = input.sessions
-    .filter((s) => !s.planned && s.type === 'climbing' && new Date(s.date) <= input.now)
-    .filter((s) => s.rpe >= 7 || ['force', 'puissance', 'mixte'].includes(s.climbing?.sessionType ?? 'force'))
-    .sort((a, b) => b.date.localeCompare(a.date))[0]
-  return hard ? hoursBetween(hard.date, input.now) : Infinity
-}
+export { lastHardClimbHours }

@@ -8,7 +8,7 @@ export default function Wellness() {
   const nav = useNavigate()
   const [params] = useSearchParams()
   const painMode = params.get('pain') === '1'
-  const [fatigue, setFatigue] = useState<number | undefined>(painMode ? undefined : 3)
+  const [fatigue, setFatigue] = useState<number | undefined>(painMode ? undefined : 2)
   const [pain, setPain] = useState<PainReport[]>([])
   const [note, setNote] = useState('')
 

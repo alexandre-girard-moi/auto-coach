@@ -15,7 +15,7 @@ const CYCLE_WEEKS = 5
 
 export function deloadStatus(input: EngineInput): Deload {
   const realised = input.sessions.filter((s) => !s.planned && new Date(s.date) <= input.now)
-  const training = realised.filter((s) => s.type === 'training' && (s.focus === 'maxStrength' || s.focus === 'power'))
+  const training = realised.filter((s) => s.type === 'training' && !s.preClimb && (s.focus === 'maxStrength' || s.focus === 'power'))
   if (training.length < 3) return { active: false, volumeFactor: 1 }
 
   // 1. Performance drop on weighted pull-ups: last 2 sessions both >5% below best of the previous ones.

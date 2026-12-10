@@ -1,0 +1,87 @@
+import { STATUS_LABEL } from '../domain/structures'
+import type { ActivitySession, RecoveryState, StructureId } from '../domain/types'
+import { hoursBetween, type EngineInput } from './context'
+import { computeRecovery } from './recovery'
+
+/**
+ * Readiness rules for maximal finger work (max hangs, repeaters, finger test).
+ *
+ * The generic recovery model asks for residual < 0.2 ("available") before any max work.
+ * After a 2 h limit session (finger stress ~1.2, H = 60 h) that takes ~50 h, which with a
+ * Tue + Sat climbing schedule leaves no slot at all for finger strength. Max hangs are short
+ * and controlled, so they use their own rule: residual <= 0.33, at least 44 h after hard
+ * climbing and after the previous max finger session, and at most 4 intense finger exposures
+ * (limit climbing, pre-climb block, max hangs, repeaters, test) in 7 rolling days.
+ * The test is stricter: fingers fully available and 72 h after hard climbing.
+ */
+
+export const FINGER_MAX_IDS = ['max-nohang', 'repeater-nohang', 'finger-test']
+export const FINGER_MAX_RESIDUAL = 0.33
+export const FINGER_MIN_HOURS_BETWEEN_MAX = 44
+export const FINGER_TEST_MIN_HOURS_AFTER_CLIMB = 72
+export const FINGER_MAX_EXPOSURES_PER_WEEK = 4
+
+const realised = (input: EngineInput) => input.sessions.filter((s) => !s.planned && new Date(s.date) <= input.now)
+
+/** A climbing session at the limit (guided 'limit', or a logged hard session). */
+export const isLimitClimb = (s: ActivitySession) =>
+  s.type === 'climbing' &&
+  (s.climbing?.plan === 'limit' || (!s.climbing?.plan && ['force', 'puissance', 'mixte'].includes(s.climbing?.sessionType ?? 'force')))
+
+/** Hours since the last hard climbing session (Infinity if none). */
+export function lastHardClimbHours(input: EngineInput): number {
+  const hard = realised(input)
+    .filter((s) => s.type === 'climbing')
+    .filter((s) => s.rpe >= 7 || ['force', 'puissance', 'mixte'].includes(s.climbing?.sessionType ?? 'force'))
+    .sort((a, b) => b.date.localeCompare(a.date))[0]
+  return hard ? hoursBetween(hard.date, input.now) : Infinity
+}
+
+function fingerMaxSessionIds(input: EngineInput) {
+  const ids = new Set<number>()
+  for (const st of input.sets) if (!st.skipped && FINGER_MAX_IDS.includes(st.exerciseId)) ids.add(st.sessionId)
+  return ids
+}
+
+/** Training sessions with maximal finger work (including pre-climb blocks). */
+export function fingerMaxSessions(input: EngineInput): ActivitySession[] {
+  const ids = fingerMaxSessionIds(input)
+  return realised(input).filter((s) => s.type !== 'climbing' && (s.preClimb || (s.id != null && ids.has(s.id))))
+}
+
+export function hoursSinceFingerMax(input: EngineInput): number {
+  const last = fingerMaxSessions(input).sort((a, b) => b.date.localeCompare(a.date))[0]
+  return last ? hoursBetween(last.date, input.now) : Infinity
+}
+
+/** Intense finger exposures in the last 7 days: limit climbs + max finger sessions. */
+export function fingerExposures(input: EngineInput): number {
+  const recent = (s: ActivitySession) => hoursBetween(s.date, input.now) < 7 * 24
+  return realised(input).filter((s) => recent(s) && isLimitClimb(s)).length + fingerMaxSessions(input).filter(recent).length
+}
+
+/** Why maximal finger work is not possible now (null if it is). */
+export function fingerMaxBlocker(input: EngineInput, rec: Record<StructureId, RecoveryState>, exerciseId = 'max-nohang'): string | null {
+  const f = rec.fingers
+  if (f.status === 'pain') return 'douleur signalée (doigts)'
+  if (fingerExposures(input) >= FINGER_MAX_EXPOSURES_PER_WEEK) {
+    return `déjà ${FINGER_MAX_EXPOSURES_PER_WEEK} séances doigts intenses en 7 jours`
+  }
+  const hardClimb = lastHardClimbHours(input)
+  if (exerciseId === 'finger-test') {
+    if (f.status !== 'available') return `doigts : ${STATUS_LABEL[f.status].toLowerCase()} (le test demande des doigts totalement frais)`
+    if (hardClimb < FINGER_TEST_MIN_HOURS_AFTER_CLIMB) return `séance de bloc intense il y a moins de ${FINGER_TEST_MIN_HOURS_AFTER_CLIMB} h (test)`
+  } else {
+    // A pre-climb block and its climbing session count as one exposure: its own load is
+    // already covered by the delay between max finger sessions below.
+    const residual = realised(input).some((s) => s.preClimb && hoursBetween(s.date, input.now) < 72)
+      ? computeRecovery({ ...input, sessions: input.sessions.filter((s) => !s.preClimb) }).find((x) => x.structure === 'fingers')!.residual
+      : f.residual
+    if (residual > FINGER_MAX_RESIDUAL) return `doigts : ${STATUS_LABEL[f.status].toLowerCase()}`
+    if (hardClimb < input.rules.minHoursFingersAfterHardClimb) {
+      return `séance de bloc intense il y a moins de ${input.rules.minHoursFingersAfterHardClimb} h`
+    }
+  }
+  if (hoursSinceFingerMax(input) < FINGER_MIN_HOURS_BETWEEN_MAX) return `séance doigts intense il y a moins de ${FINGER_MIN_HOURS_BETWEEN_MAX} h`
+  return null
+}

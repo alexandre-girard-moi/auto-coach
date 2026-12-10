@@ -1,7 +1,8 @@
 import { levelAt, levelIndex, scaleById, type GradeLevel } from '../data/grades'
 import type { ActivitySession, BoulderLog, ClimbPlanType, ClimbingSessionType, RecoveryState } from '../domain/types'
-import { hoursBetween, type EngineInput } from './context'
-import { recoveryMap } from './recovery'
+import { dayKey, hoursBetween, type EngineInput } from './context'
+import { FINGER_MAX_EXPOSURES_PER_WEEK, fingerExposures, isLimitClimb } from './fingers'
+import { computeRecovery, recoveryMap } from './recovery'
 
 /**
  * Guided bouldering sessions. Evidence (see docs/research.md, "Guided bouldering"):
@@ -60,8 +61,7 @@ const realisedClimbs = (input: EngineInput) =>
     .filter((s) => !s.planned && s.type === 'climbing' && new Date(s.date) <= input.now)
     .sort((a, b) => b.date.localeCompare(a.date))
 
-const isLimit = (s: ActivitySession) =>
-  s.climbing?.plan === 'limit' || (!s.climbing?.plan && ['force', 'puissance', 'mixte'].includes(s.climbing?.sessionType ?? 'force'))
+const isLimit = isLimitClimb
 
 /** Level actually reached: the profile level, raised once 3 boulders of the next level are sent within 60 days. */
 export function effectiveLevel(input: EngineInput): GradeLevel {
@@ -82,6 +82,13 @@ export function effectiveLevel(input: EngineInput): GradeLevel {
 
 /** Which kind of bouldering session today, with the reasons. */
 export function chooseClimbType(input: EngineInput, recovery: RecoveryState[]): { type: ClimbPlanType; reasons: string[] } {
+  // Today's pre-climb finger block is part of this climbing session: it must not turn the limit day into technique.
+  const today = dayKey(input.now)
+  const preClimbToday = (s: ActivitySession) => !s.planned && !!s.preClimb && dayKey(s.date) === today
+  if (input.sessions.some(preClimbToday)) {
+    input = { ...input, sessions: input.sessions.filter((s) => !preClimbToday(s)) }
+    recovery = computeRecovery(input)
+  }
   const rec = recoveryMap(recovery)
   const climbs = realisedClimbs(input)
   const last = climbs[0]
@@ -99,6 +106,9 @@ export function chooseClimbType(input: EngineInput, recovery: RecoveryState[]): 
       type: 'volume',
       reasons: [`Dernière séance limite il y a ${Math.round(hLast)} h : il faut ~60 h pour être prêt à regrimper à fond (Gáspari 2024). Aujourd’hui : volume et styles variés.`],
     }
+  }
+  if (fingerExposures(input) >= FINGER_MAX_EXPOSURES_PER_WEEK) {
+    return { type: 'volume', reasons: [`Déjà ${FINGER_MAX_EXPOSURES_PER_WEEK} séances doigts intenses en 7 jours : volume et styles aujourd’hui pour protéger les poulies.`] }
   }
   if (limitsWeek >= 2) {
     return { type: 'volume', reasons: ['Déjà 2 séances limite cette semaine : l’intensité est le 1er facteur de blessure en bloc (Quarmby 2023). Volume et styles aujourd’hui.'] }

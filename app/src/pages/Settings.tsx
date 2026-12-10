@@ -17,6 +17,8 @@ const EQUIPMENT: { id: Equipment; label: string }[] = [
   { id: 'gripRing', label: 'Anneau de préhension' },
   { id: 'scale', label: 'Balance' },
 ]
+/** Monday first; values are Date.getDay() (0 = Sunday). */
+const DAYS: [number, string][] = [[1, 'L'], [2, 'M'], [3, 'M'], [4, 'J'], [5, 'V'], [6, 'S'], [0, 'D']]
 const TIER_LABEL: Record<IntensityTier, string> = { max: 'Max', power: 'Puissance', moderate: 'Modéré', light: 'Léger' }
 
 export default function Settings() {
@@ -46,7 +48,9 @@ export default function Settings() {
   const doImport = async (f: File) => {
     try {
       const data = JSON.parse(await f.text())
-      if (!data.sessions || !confirm('Remplacer toutes les données actuelles par ce fichier ?')) return
+      if (!data.sessions || !confirm('Remplacer toutes les données actuelles par ce fichier ? Une sauvegarde de tes données actuelles va d’abord être téléchargée.')) return
+      // Safety copy of the current data before replacing it.
+      await doExport()
       await importAll(data)
       alert('Import terminé.')
     } catch {
@@ -67,6 +71,20 @@ export default function Settings() {
         <ChipPicker label="Objectif principal" options={['maxStrength', 'power', 'general'] as const} value={profile.mainGoal} onChange={(v) => set('mainGoal', v)} render={(v) => ({ maxStrength: 'Force max', power: 'Puissance', general: 'Général' })[v]} />
         <ChipPicker label="Objectif secondaire" options={['power', 'maxStrength', 'general'] as const} value={profile.secondaryGoal} onChange={(v) => set('secondaryGoal', v)} render={(v) => ({ maxStrength: 'Force max', power: 'Puissance', general: 'Renforcement' })[v]} />
         <ChipPicker label="Jours de grimpe" options={['auto', 'manual'] as const} value={profile.climbScheduling ?? 'auto'} onChange={(v) => set('climbScheduling', v)} render={(v) => (v === 'auto' ? 'Le coach propose' : 'Je décide')} />
+        <div className="field">
+          <span>Jours de grimpe habituels (optionnel)</span>
+          <div className="chips">
+            {DAYS.map(([d, l]) => {
+              const on = (profile.climbDays ?? []).includes(d)
+              return (
+                <button key={d} className={`chip ${on ? 'on' : ''}`} onClick={() => set('climbDays', on ? (profile.climbDays ?? []).filter((x) => x !== d) : [...(profile.climbDays ?? []), d])}>
+                  {l}
+                </button>
+              )
+            })}
+          </div>
+          <span className="muted small">Si tu grimpes à jours fixes, coche-les : le coach organise la prépa autour. Sinon laisse vide, il propose les jours.</span>
+        </div>
         <ChipPicker label="Séances d’escalade / semaine" options={range(0, 5)} value={profile.weeklyClimbing} onChange={(v) => set('weeklyClimbing', v)} />
         <ChipPicker label="Séances de prépa / semaine" options={[TRAINING_AUTO, ...range(0, 5)]} value={profile.weeklyTraining} onChange={(v) => set('weeklyTraining', v)} render={(v) => (v === TRAINING_AUTO ? 'Libre (le coach adapte)' : String(v))} />
         <ChipPicker label="Durée max d’une séance (min)" options={[10, 15, 20, 25, 30, 40, 45]} value={profile.sessionMaxMin} onChange={(v) => set('sessionMaxMin', v)} />

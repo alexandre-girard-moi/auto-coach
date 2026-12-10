@@ -157,6 +157,8 @@ export interface ActivitySession {
   /** Focus chosen by the generator, if any. */
   focus?: Focus
   planned?: boolean // séance prévue (non réalisée)
+  /** Short finger block done right before climbing (not a strength session of its own). */
+  preClimb?: boolean
 }
 
 export interface ExerciseSet {
@@ -177,6 +179,8 @@ export interface ExerciseSet {
   level?: number
   /** Declared feel at the end of the session. */
   feel?: Feel
+  /** Number of sets planned for this exercise in the session (completeness check). */
+  plannedSets?: number
 }
 
 /** Declared state outside sessions (fatigue inhabituelle, douleur, sommeil). */
@@ -212,6 +216,8 @@ export interface UserProfile {
   currentLevel: string
   /** 'auto': the coach proposes climbing days; 'manual': only days the user plans. */
   climbScheduling?: 'auto' | 'manual'
+  /** Usual climbing days (Date.getDay(): 0 = Sunday). Empty: the coach proposes days. */
+  climbDays?: number[]
   bodyweightKg: number
   maxPullups: number
   weightedPullupExperienceKg: number
@@ -287,6 +293,8 @@ export interface WorkoutBlock {
 
 export interface WorkoutPlan {
   focus: Focus
+  /** 'preClimb': finger block before a climbing session. */
+  kind?: 'preClimb'
   title: string
   blocks: WorkoutBlock[]
   steps: WorkoutStep[]

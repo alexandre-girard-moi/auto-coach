@@ -5,6 +5,7 @@ import { levelIndex, scaleById } from '../data/grades'
 import { effectiveLevel, levelStats } from '../engine/climbing'
 import { estimateAdded1RM, exerciseHistory, fingerReference, MAXHANG_PCT } from '../engine/progression'
 import { useEngineInput } from '../hooks/useEngine'
+import { average7, weightTrend } from '../lib/weight'
 import { KIND_COLOR, KIND_LABEL, sessionKind, type Kind } from '../lib/format'
 
 const WEEKS = 12
@@ -169,6 +170,8 @@ export default function Stats() {
         )}
       </div>
 
+      <WeightChart />
+
       <div className="card">
         <h2>Force relative (% du poids de corps)</h2>
         <p className="small">
@@ -283,6 +286,55 @@ export default function Stats() {
           </ResponsiveContainer>
         </div>
       </div>
+    </div>
+  )
+}
+
+/** Daily weigh-ins (dots) and 7-day mean (line), last 12 weeks. */
+function WeightChart() {
+  const input = useEngineInput()
+  const w = useMemo(() => {
+    if (!input) return null
+    const now = new Date()
+    const t = weightTrend(input.wellness, now)
+    const from = now.getTime() - WEEKS * 7 * 86400000
+    const rows = t.list
+      .filter((x) => new Date(x.date).getTime() >= from)
+      .map((x) => ({
+        date: new Date(x.date).toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit' }),
+        kg: x.kg,
+        moyenne: average7(t.list, new Date(x.date)),
+      }))
+    return { ...t, rows }
+  }, [input])
+  if (!w) return null
+  const f = (n: number) => String(n).replace('.', ',')
+  return (
+    <div className="card">
+      <h2>Poids</h2>
+      {w.rows.length < 2 ? (
+        <p className="muted small">Pèse-toi le matin depuis l’écran Aujourd’hui : la courbe apparaît après 2 pesées.</p>
+      ) : (
+        <>
+          <p className="small">
+            Moyenne 7 jours : <b>{w.avg != null ? `${f(w.avg)} kg` : '–'}</b>
+            {w.change4w != null && <> · sur 4 semaines : <b>{w.change4w > 0 ? '+' : ''}{f(w.change4w)} kg</b></>}
+          </p>
+          <div style={{ height: 200 }}>
+            <ResponsiveContainer>
+              <LineChart data={w.rows} margin={{ top: 8, right: 8, left: -20, bottom: 0 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
+                <XAxis dataKey="date" tick={axis} />
+                <YAxis domain={['dataMin - 1', 'dataMax + 1']} tick={axis} allowDecimals={false} />
+                <Tooltip {...tooltip} />
+                <Line dataKey="kg" name="Pesée" stroke="none" dot={{ r: 3, fill: '#999', stroke: 'none' }} isAnimationActive={false} />
+                <Line dataKey="moyenne" name="Moyenne 7 j" stroke="#d9622b" strokeWidth={2} dot={false} isAnimationActive={false} />
+              </LineChart>
+            </ResponsiveContainer>
+          </div>
+          <p className="muted small">Le poids varie de ±1 kg d’un jour à l’autre : regarde la moyenne. Les charges doigts et tractions utilisent cette moyenne.</p>
+        </>
+      )}
     </div>
   )
 }

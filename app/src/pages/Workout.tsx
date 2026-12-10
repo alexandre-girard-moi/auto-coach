@@ -32,8 +32,18 @@ export default function Workout() {
     const sets = await db.sets.toArray()
     const lastReading: Record<string, number> = {}
     for (const s of sets) if (s.assistKg != null) lastReading[`${s.exerciseId}|${s.variant ?? ''}`] = s.assistKg
-    const weighed = (await db.sessions.toArray()).filter((s) => s.bodyweightKg != null).sort((a, b) => b.date.localeCompare(a.date))[0]
-    return { known: new Set(sets.map((s) => s.exerciseId)), lastReading, lastWeight: weighed?.bodyweightKg }
+    // Latest weight: session weigh-in or morning weigh-in, whichever is more recent.
+    const weighed = [
+      ...(await db.sessions.toArray()).filter((s) => s.bodyweightKg != null).map((s) => ({ date: s.date, kg: s.bodyweightKg! })),
+      ...(await db.wellness.toArray()).filter((w) => w.weightKg != null).map((w) => ({ date: w.date, kg: w.weightKg! })),
+    ].sort((a, b) => b.date.localeCompare(a.date))[0]
+    const today = new Date().toDateString()
+    return {
+      known: new Set(sets.map((s) => s.exerciseId)),
+      lastReading,
+      lastWeight: weighed?.kg,
+      weighedToday: weighed && new Date(weighed.date).toDateString() === today ? weighed.kg : undefined,
+    }
   })
   const known = history?.known
   const [aw, setAw] = useState<ActiveWorkout | null>(() => loadActive())
@@ -78,7 +88,12 @@ export default function Workout() {
         </ul>
         {fingerScale && (
           <div className="card">
-            <div className="small"><b>Poids du jour</b> : monte sur la balance, bras relâchés. Les charges doigts de la séance en dépendent.</div>
+            <div className="small">
+              <b>Poids du jour</b> :{' '}
+              {history!.weighedToday != null
+                ? 'pesé ce matin, rien à faire (ajuste si besoin).'
+                : 'monte sur la balance, bras relâchés. Les charges doigts de la séance en dépendent.'}
+            </div>
             <div className="stepper">
               <button onClick={() => setBw(bw - 0.5)}>−</button>
               <div className="val">{fmtWeight(bw)}</div>

@@ -66,6 +66,11 @@ export default function Settings() {
         <h2>Profil</h2>
         <LevelPicker profile={profile} onChange={(patch) => void saveProfile({ ...profile, ...patch })} />
         {numField('Poids de corps (kg) — sert au calcul des charges', 'bodyweightKg', 0.5)}
+        <div className="chips">
+          <button className={`chip ${profile.weightTracking !== false ? 'on' : ''}`} onClick={() => set('weightTracking', profile.weightTracking === false)}>
+            Pesée du matin sur l’accueil (met à jour ce poids)
+          </button>
+        </div>
         {numField('Tractions strictes max', 'maxPullups')}
         {numField('Lest déjà utilisé en tractions (kg)', 'weightedPullupExperienceKg', 0.5)}
         <ChipPicker label="Objectif principal" options={['maxStrength', 'power', 'general'] as const} value={profile.mainGoal} onChange={(v) => set('mainGoal', v)} render={(v) => ({ maxStrength: 'Force max', power: 'Puissance', general: 'Général' })[v]} />

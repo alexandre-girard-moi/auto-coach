@@ -225,6 +225,8 @@ export interface WellnessEntry {
   medicalClearance?: StructureId[]
   /** Next-morning check during a return to training. */
   painCheck?: { structure: StructureId; answer: PainCheckAnswer }
+  /** Morning weigh-in (kg). */
+  weightKg?: number
   note?: string
 }
 
@@ -256,6 +258,8 @@ export interface UserProfile {
   /** Usual climbing days (Date.getDay(): 0 = Sunday). Empty: the coach proposes days. */
   climbDays?: number[]
   bodyweightKg: number
+  /** Daily weigh-in card on Today (default on). */
+  weightTracking?: boolean
   maxPullups: number
   weightedPullupExperienceKg: number
   mainGoal: 'maxStrength' | 'power' | 'general'

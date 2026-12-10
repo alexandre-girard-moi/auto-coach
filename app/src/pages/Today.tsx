@@ -13,6 +13,7 @@ import { loadClimb } from '../lib/activeClimb'
 import { levelDownSuggestion, levelUpSuggestion, LEVEL_UP_SENDS, PLAN_LABEL } from '../engine/climbing'
 import { fmtDate } from '../lib/format'
 import { MedicalAlert } from '../components/Form'
+import { WeightCard } from '../components/WeightCard'
 import { ONGOING_PAIN_DAYS } from '../engine/pain'
 import type { PainCheckAnswer } from '../domain/types'
 
@@ -157,6 +158,8 @@ export default function Today() {
           <button onClick={() => void saveProfile({ ...input.profile, disclaimerAcceptedAt: new Date().toISOString() })}>J’ai compris</button>
         </div>
       )}
+
+      <WeightCard profile={input.profile} wellness={input.wellness} />
 
       <div className="card accent">
         <div className="row spread">

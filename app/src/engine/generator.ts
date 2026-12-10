@@ -48,7 +48,11 @@ export function exerciseBlocker(ex: Exercise, rec: RecMap): string | null {
 
 /** Two exercises compete if they load the same structure, or the filler uses grip. */
 export function competes(main: Exercise, filler: Exercise): boolean {
-  if ((filler.structures.fingers ?? 0) > 0.15 || (filler.structures.forearms ?? 0) > 0.15) return true
+  // Light extensor work (wrist extension, elbow prevention) is fine during pull rests, never next to finger work.
+  const lightAntagonist =
+    filler.intensity === 'light' && filler.tags.includes('antagonistes') && (filler.structures.fingers ?? 0) === 0 && (filler.structures.forearms ?? 0) <= 0.3
+  if (lightAntagonist && (main.structures.fingers ?? 0) >= 0.5) return true
+  if (!lightAntagonist && ((filler.structures.fingers ?? 0) > 0.15 || (filler.structures.forearms ?? 0) > 0.15)) return true
   for (const [k, w] of Object.entries(main.structures) as [StructureId, number][]) {
     if (k === 'systemic') continue
     const f = filler.structures[k] ?? 0
@@ -111,6 +115,14 @@ function workDuration(ex: Exercise, target: number, repeats?: number, repeatRest
   return ex.workSec
 }
 
+/** "Prépare-toi" countdown before every timed set in the player (seconds). */
+export const READY_SEC = 5
+
+/** Real duration of a list of steps as played: work + rest + the ready countdown of timed sets. */
+export function planSeconds(steps: WorkoutStep[], byId: Record<string, Exercise>) {
+  return steps.reduce((t, s) => t + stepDuration(s, byId) + (s.kind === 'work' && s.mode === 'time' ? READY_SEC : 0), 0)
+}
+
 export function stepDuration(step: WorkoutStep, byId: Record<string, Exercise>) {
   if (step.kind === 'rest') return step.sec
   const ex = byId[step.exerciseId]
@@ -128,7 +140,7 @@ class Builder {
   }
 
   get seconds() {
-    return this.steps.reduce((t, s) => t + stepDuration(s, this.ctx.byId), 0)
+    return planSeconds(this.steps, this.ctx.byId)
   }
 
   private work(ex: Exercise, setNumber: number, totalSets: number, sug: Suggestion, filler = false): WorkoutStep {
@@ -167,16 +179,42 @@ class Builder {
     } else this.steps.push({ kind: 'rest', sec, nextLabel })
   }
 
+  /**
+   * Long warm-up / transition rest filled with one short dynamic mobility drill (no grip),
+   * keeping `keep` seconds of real rest before the next effort.
+   */
+  restWithMobility(sec: number, nextLabel: string, keep = 60) {
+    const tr = this.ctx.input.rules.transitionSec
+    const mob = this.ctx.exercises
+      .filter((e) => e.tags.includes('mobilite') && this.ctx.usable(e) && (this.fillerCount.get(e.id) ?? 0) < e.defaultSets)
+      .sort((a, b) => (this.fillerCount.get(a.id) ?? 0) - (this.fillerCount.get(b.id) ?? 0))[0]
+    if (!mob || sec < keep + tr + mob.workSec) {
+      this.rest(sec, nextLabel)
+      return
+    }
+    const n = (this.fillerCount.get(mob.id) ?? 0) + 1
+    this.fillerCount.set(mob.id, n)
+    this.rest(tr, mob.name)
+    this.steps.push(this.work(mob, n, mob.defaultSets, { target: mob.targetMin }, true))
+    this.rest(Math.max(keep, sec - tr - mob.workSec), nextLabel)
+  }
+
   /** Main exercise with optional fillers performed inside its rest periods. */
   paired(main: Exercise, sets: number, fillers: Exercise[], warmupSet = false) {
     const { input } = this.ctx
     const sug = suggest(main, input)
     if (sug.note) this.notes.push(`${main.name} : ${sug.note}`)
     if (warmupSet && sug.loadKg != null) {
-      const w = { ...this.work(main, 0, sets, { target: 3, loadKg: Math.max(0, Math.round(sug.loadKg * 0.5)) }) } as Extract<WorkoutStep, { kind: 'work' }>
-      w.note = 'Série d’approche légère (≈50 %), ne compte pas'
-      this.steps.push(w)
-      this.rest(90, main.name)
+      // Ramp: 50 % x3 then 75 % x2 (approach sets, not stored).
+      const ramp: [number, number, number][] = [[0.5, 3, 60], [0.75, 2, 90]]
+      for (const [pct, reps, rest] of ramp) {
+        const load = Math.max(0, Math.round((sug.loadKg * pct) / 1.25) * 1.25)
+        const w = { ...this.work(main, 0, sets, { target: reps, loadKg: load }) } as Extract<WorkoutStep, { kind: 'work' }>
+        w.note = `Série d’approche (≈${Math.round(pct * 100)} %), ne compte pas`
+        this.steps.push(w)
+        if (rest >= 90) this.restWithMobility(rest + 30, main.name)
+        else this.rest(rest, main.name)
+      }
     }
     const fillerSug = new Map(fillers.map((f) => [f.id, suggest(f, input)]))
     let fi = 0
@@ -186,10 +224,14 @@ class Builder {
       if (i === sets) break
       const R = main.restSec
       const tr = input.rules.transitionSec
-      // Long rests (repeaters) chain several fillers so that only ~1-2 min stay idle.
+      // Fillers fill the rest so that only the real recovery stays idle:
+      // 90 s before a max-intensity set, 60 s otherwise. Long rests take several fillers.
+      // The rest can stretch to fit the fillers + the real recovery (fillers do not load the main structures).
+      const restAfter = main.intensity === 'max' ? 90 : input.rules.restAfterFillerSec
+      const maxFillers = R >= 300 ? 6 : R >= 150 ? 2 : 1
       let left = R
       let count = 0
-      while (count < (R >= 300 ? 6 : 1)) {
+      while (count < maxFillers) {
         let filler: Exercise | undefined
         for (let k = 0; k < fillers.length; k++) {
           const f = fillers[(fi + k) % fillers.length]
@@ -203,7 +245,8 @@ class Builder {
         const n = (this.fillerCount.get(filler.id) ?? 0) + 1
         const step = this.work(filler, n, filler.defaultSets, fillerSug.get(filler.id)!, true)
         const fw = stepDuration(step, this.ctx.byId)
-        if (count > 0 && left - tr - fw < input.rules.restAfterFillerSec) break
+        // Up to 2 fillers always (the rest stretches); very long rests add more while the real recovery is kept.
+        if (count >= 2 && left - tr - fw < restAfter) break
         this.fillerCount.set(filler.id, n)
         used.add(filler.id)
         this.rest(tr, filler.name)
@@ -211,7 +254,7 @@ class Builder {
         left -= tr + fw
         count++
       }
-      this.rest(count ? Math.max(Math.min(input.rules.restAfterFillerSec, R), left) : R, main.name)
+      this.rest(count ? Math.max(Math.min(R >= 150 ? restAfter : input.rules.restAfterFillerSec, R), left) : R, main.name)
     }
     this.blocks.push({ main: main.id, filler: [...used].join(',') || undefined, sets })
   }
@@ -255,7 +298,7 @@ function freshest(ctx: Ctx, list: Exercise[]) {
   })
 }
 
-function pickFillers(ctx: Ctx, main: Exercise, max = 2): Exercise[] {
+function pickFillers(ctx: Ctx, main: Exercise, max = main.restSec >= 150 ? 3 : 2): Exercise[] {
   const cands = ctx.exercises.filter(
     (e) => e.fillerOk && e.category !== 'recovery' && ctx.usable(e) && !competes(main, e),
   )
@@ -299,6 +342,42 @@ function chooseFingerMax(ctx: Ctx, b: Builder): Exercise {
   return base
 }
 
+/**
+ * Progressive finger warm-up before max finger work: 4 x 7 s at 40 / 60 / 75 / 85 % of the
+ * target load (scale reading shown and spoken), 45 s apart, then 2 min. Before the max test,
+ * 2 extra hangs of 5 s at 90 % and 3 min of rest. Warm-up steps are not stored.
+ */
+function fingerWarmup(b: Builder, ctx: Ctx, main: Exercise) {
+  const light = ctx.byId['light-nohang']
+  if (!light) return
+  const grip = '4 doigts semi-arqué'
+  const target = main.id === 'finger-test' ? fingerReference(ctx.input)?.[grip] : suggest(main, ctx.input).loadByVariant?.[grip]
+  const hang = (pct: number, sec: number, label: string): WorkoutStep => ({
+    kind: 'work',
+    exerciseId: light.id,
+    setNumber: 0,
+    totalSets: 1,
+    mode: 'time',
+    target: sec,
+    variant: '4 doigts',
+    loadKg: target != null ? Math.round(target * pct * 2) / 2 : undefined,
+    note: `Échauffement doigts ${label} : ≈${Math.round(pct * 100)} %${target != null ? '' : ' de ton effort max'}`,
+  })
+  const steps = [0.4, 0.6, 0.75, 0.85]
+  steps.forEach((pct, i) => {
+    b.steps.push(hang(pct, 7, `${i + 1}/${steps.length}`))
+    if (i < steps.length - 1) b.rest(45, 'Palier suivant')
+    else if (main.id === 'finger-test') b.rest(60, 'Palier suivant')
+    else b.restWithMobility(150, main.name, 90)
+  })
+  if (main.id === 'finger-test') {
+    b.steps.push(hang(0.9, 5, 'test 1/2'))
+    b.rest(60, 'Palier suivant')
+    b.steps.push(hang(0.9, 5, 'test 2/2'))
+    b.restWithMobility(180, main.name, 90)
+  }
+}
+
 function warmupPull(b: Builder, ctx: Ctx) {
   const g = ctx.byId['warmup-general']
   if (g) b.straight(g, 1, 0)
@@ -336,41 +415,42 @@ export function generatePlan(focus: Focus, input: EngineInput, recovery: Recover
       return { reason: why ? `Pas de force max possible aujourd’hui : ${why}.` : 'Pas de force max possible aujourd’hui (exercice désactivé ou matériel manquant).' }
     }
 
-    // Estimated cost of each block to fit the time budget.
-    const blockSec = (e: Exercise, sets: number) => sets * workDuration(e, e.targetMax, e.repeats, e.repeatRest) + (sets - 1) * e.restSec
-    const warm = 200
+    // Build the real session and shrink it until it fits the time budget (exact duration:
+    // warm-ups, ramps, fillers and the player's ready countdowns included).
+    const build = (fingerSets: number, pullSets: number, extraNote?: string) => {
+      const nb = new Builder(ctx)
+      nb.notes.push(...b.notes)
+      if (extraNote) nb.notes.push(extraNote)
+      warmupPull(nb, ctx)
+      if (fingerSets) {
+        fingerWarmup(nb, ctx, fingers)
+        nb.paired(fingers, fingerSets, pickFillers(ctx, fingers))
+        nb.notes.push('Doigts avant le tirage : la qualité des suspensions passe en premier.')
+        if (pullSets) nb.restWithMobility(120, pull!.name, 60)
+      } else if (fingers) {
+        const why = ctx.blocker(fingers)
+        if (why) nb.notes.push(`Pas de doigts en force aujourd’hui (${why}).`)
+      }
+      if (pullSets && pull) nb.paired(pull, pullSets, pickFillers(ctx, pull), pull.loadable)
+      nb.trimTrailingRest()
+      return nb
+    }
     let fingerSets = fingersOk ? vol(fingers.defaultSets) : 0
     let pullSets = pull ? vol(pull.defaultSets) : 0
-    const total = () => warm + (fingerSets ? blockSec(fingers, fingerSets) + 120 : 0) + (pullSets ? blockSec(pull!, pullSets) : 0)
-    while (total() > budget && (fingerSets > 3 || pullSets > 3)) {
-      if (pullSets >= fingerSets && pullSets > 3) pullSets--
+    let nb = build(fingerSets, pullSets)
+    // Shrink pull first down to 2 sets (secondary block), fingers down to 3.
+    while (nb.seconds > budget && (fingerSets > 3 || pullSets > 2)) {
+      if (pullSets > 2 && (pullSets >= fingerSets || fingerSets <= 3)) pullSets--
       else fingerSets--
+      nb = build(fingerSets, pullSets)
     }
-    if (total() > budget && fingerSets && pullSets) {
+    if (nb.seconds > budget && fingerSets && pullSets) {
       // keep the one done least recently
       if (ctx.lastDone(fingers.id) >= ctx.lastDone(pull!.id)) pullSets = 0
       else fingerSets = 0
-      b.notes.push('Temps limité : un seul bloc principal aujourd’hui.')
+      nb = build(fingerSets, pullSets, 'Temps limité : un seul bloc principal aujourd’hui.')
     }
-
-    warmupPull(b, ctx)
-    if (fingerSets) {
-      // finger warm-up: a few progressive light hangs
-      const light = ex('light-nohang')
-      if (light) {
-        b.steps.push({ kind: 'work', exerciseId: light.id, setNumber: 0, totalSets: 1, mode: 'time', target: 10, repeats: 4, repeatRest: 15, variant: '4 doigts', note: 'Échauffement doigts : charge progressive 30 → 70 %' })
-        b.rest(90, fingers.name)
-      }
-      b.paired(fingers, fingerSets, pickFillers(ctx, fingers, fingers.restSec >= 300 ? 3 : 2))
-      b.notes.push('Doigts avant le tirage : la qualité des suspensions passe en premier.')
-      if (pullSets) b.rest(120, pull!.name)
-    } else if (fingers) {
-      const why = ctx.blocker(fingers)
-      if (why) b.notes.push(`Pas de doigts en force aujourd’hui (${why}).`)
-    }
-    if (pullSets && pull) b.paired(pull, pullSets, pickFillers(ctx, pull), pull.loadable)
-    b.trimTrailingRest()
-    return { plan: finish(b, focus, 'Force maximale') }
+    return { plan: finish(nb, focus, 'Force maximale') }
   }
 
   if (focus === 'power') {
@@ -390,7 +470,7 @@ export function generatePlan(focus: Focus, input: EngineInput, recovery: Recover
   }
 
   if (focus === 'complementary') {
-    const pool = ctx.exercises.filter((e) => e.category === 'complementary' && !e.warmup && !e.finisherOnly && ctx.usable(e))
+    const pool = ctx.exercises.filter((e) => e.category === 'complementary' && !e.warmup && !e.finisherOnly && !e.tags.includes('mobilite') && ctx.usable(e))
     if (pool.length < 2) return { reason: 'Pas assez de structures disponibles pour du renforcement.' }
     // one per family, least recently done first
     const families: ((e: Exercise) => boolean)[] = [
@@ -426,9 +506,10 @@ export function generatePlan(focus: Focus, input: EngineInput, recovery: Recover
     const light = ex('light-nohang')
     if (!light || !ctx.usable(light)) return { reason: `Doigts pas disponibles${light ? ` (${exerciseBlocker(light, ctx.rec)})` : ''}.` }
     const fillers = [ex('finger-extension'), ex('band-external-rotation')].filter((e): e is Exercise => !!e && ctx.usable(e))
-    b.paired(light, light.defaultSets, fillers)
+    // Deload week: one set less.
+    b.paired(light, dl.active ? Math.max(2, light.defaultSets - 1) : light.defaultSets, fillers)
     b.trimTrailingRest()
-    b.notes.push('Effort ≤ 4/10, pieds au sol. Si une prise à 2 doigts gêne, saute-la.')
+    b.notes.push('Effort ≤ 4/10 (30–40 % de ta force max), pieds au sol.')
     return { plan: finish(b, focus, 'No-hang léger') }
   }
 
@@ -456,6 +537,7 @@ export function generatePreClimb(input: EngineInput, recovery: RecoveryState[]):
   // Deload week: no extra finger exposure.
   if (deloadStatus(input).active) return undefined
   const b = new Builder(ctx)
+  fingerWarmup(b, ctx, fingers)
   b.paired(fingers, 3, [])
   b.trimTrailingRest()
   b.notes.push('À faire après ton échauffement sur blocs faciles, avant les essais durs. Puis 10–15 min de transition avant tes blocs max.')

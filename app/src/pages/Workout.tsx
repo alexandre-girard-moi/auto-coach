@@ -6,13 +6,15 @@ import { EXERCISE_BY_ID } from '../data/exercises'
 import { STRUCTURES } from '../domain/structures'
 import type { Feel, PainReport, StructureId, UserProfile, WorkoutStep } from '../domain/types'
 import { loadActive, saveActive, type ActiveWorkout } from '../lib/activeWorkout'
-import { beep, keepAwake, speak, unlockAudio, vibrate } from '../lib/audio'
+import { beep, keepAwake, onVisible, speak, unlockAudio, vibrate } from '../lib/audio'
+import { planSeconds, READY_SEC } from '../engine/generator'
 import { describeStep, fmtClock, fmtKg } from '../lib/format'
 import { useLiveQuery } from 'dexie-react-hooks'
 
 type TimedPhase = { phase: 'ready' | 'hang' | 'between'; rep: number; endAt: number }
 
-const READY_SEC = 5
+/** Longer countdown the first time an exercise is met: time to read the how-to. */
+const READY_NEW_SEC = 15
 /** Timed finger exercises where the held time drives the progression. */
 const FINGER_TIMED = ['max-nohang', 'repeater-nohang', 'finger-test']
 
@@ -33,11 +35,6 @@ export default function Workout() {
       return next
     })
   }, [])
-
-  useEffect(() => {
-    if (started) void keepAwake(true)
-    return () => void keepAwake(false)
-  }, [started])
 
   if (!aw) {
     return (
@@ -70,6 +67,8 @@ export default function Workout() {
           className="btn-primary btn-big"
           onClick={() => {
             unlockAudio()
+            // Speaking inside the tap unlocks speech synthesis on iOS.
+            if (profile.voice) speak(aw.idx > 0 ? 'On reprend' : 'C’est parti', { priority: true })
             setStarted(true)
           }}
         >
@@ -126,13 +125,22 @@ function Player({
   // RIR chosen on the "Série faite" screen (no preselection).
   const [pendingRir, setPendingRir] = useState<number | null>(null)
   const announced = useRef<string>('')
+  // Threshold announcements already made for the current step ("10 s left"…), so a throttled
+  // timer that skips a tick never misses or repeats them.
+  const cued = useRef<{ idx: number; ten?: boolean }>({ idx: -1 })
   const [showHow, setShowHow] = useState(false)
   const [restHow, setRestHow] = useState(false)
-  const pausedByHow = useRef(false)
-  const isNew = useCallback((id: string) => !known.has(id) && !aw.logs.some((l) => l.exerciseId === id), [known, aw.logs])
+  const [wakeFail, setWakeFail] = useState(false)
+  // Last skipped rest or set, can be undone for 5 s.
+  const [undo, setUndo] = useState<{ prev: ActiveWorkout; until: number } | null>(null)
+  // Warm-up sets (setNumber 0) use known moves: never treated as new.
+  const isNew = useCallback(
+    (id: string, setNumber = 1) => setNumber > 0 && !known.has(id) && !aw.logs.some((l) => l.exerciseId === id),
+    [known, aw.logs],
+  )
   const voice = profile.voice
   const sounds = profile.sounds
-  const say = useCallback((t: string) => voice && speak(t), [voice])
+  const say = useCallback((t: string, priority = false) => voice && speak(t, { priority }), [voice])
   const bip = useCallback((f = 880, ms = 160) => sounds && beep(f, ms), [sounds])
 
   const total = aw.plan.steps.length
@@ -144,13 +152,14 @@ function Player({
     if (announced.current === key) return
     announced.current = key
     setPaused(null)
-    pausedByHow.current = false
+    // Resume a persisted countdown (reload, tab killed by the phone, undo).
+    const resume = aw.timer?.idx === aw.idx ? aw.timer : undefined
     if (step.kind === 'rest') {
-      setRestEnd(Date.now() + step.sec * 1000)
+      setRestEnd(resume?.restEnd ?? Date.now() + step.sec * 1000)
       const ni = nextWork(aw, aw.idx + 1)
       const upcoming = ni >= 0 ? aw.plan.steps[ni] : null
       setShowHow(false)
-      setRestHow(upcoming?.kind === 'work' && isNew(upcoming.exerciseId))
+      setRestHow(upcoming?.kind === 'work' && isNew(upcoming.exerciseId, upcoming.setNumber))
       const n = ni >= 0 ? describeStep(effectiveStep(aw, ni), profile.bodyweightKg) : null
       const nStep = ni >= 0 ? aw.plan.steps[ni] : null
       const isFiller = nStep?.kind === 'work' && nStep.filler
@@ -162,28 +171,60 @@ function Player({
     } else {
       setRestEnd(null)
       setRestHow(false)
-      setShowHow(isNew(step.exerciseId))
+      const fresh = isNew(step.exerciseId, step.setNumber)
+      // The how-to opens for a new exercise but never pauses: the longer countdown and
+      // two spoken cues give time to set up hands-free.
+      setShowHow(fresh)
       setReps(step.target)
       setAssist('')
       setPendingRir(null)
       const d = describeStep(step, profile.bodyweightKg)
-      say(d.speech)
-      if (step.mode === 'time') setTimed({ phase: 'ready', rep: 1, endAt: Date.now() + READY_SEC * 1000 })
+      const cues = fresh ? EXERCISE_BY_ID[step.exerciseId]?.cues.slice(0, 2) ?? [] : []
+      say([fresh ? 'Nouvel exercice : ' + d.speech : d.speech, ...cues].join('. '))
+      const ready = fresh ? READY_NEW_SEC : READY_SEC
+      if (step.mode === 'time') setTimed(resume?.timed ?? { phase: 'ready', rep: 1, endAt: Date.now() + ready * 1000 })
       else setTimed(null)
       // Fillers in reps run on a fixed time box so the session keeps flowing hands-free.
-      setFillerEnd(step.filler && step.mode === 'reps' ? Date.now() + (EXERCISE_BY_ID[step.exerciseId]?.workSec ?? 30) * 1000 + 5000 : null)
+      const box = (EXERCISE_BY_ID[step.exerciseId]?.workSec ?? 30) + 5 + (fresh ? READY_NEW_SEC : 0)
+      setFillerEnd(step.filler && step.mode === 'reps' ? resume?.fillerEnd ?? Date.now() + box * 1000 : null)
     }
   }, [aw, step, say, profile.bodyweightKg, isNew])
 
-  // Reading the how-to on a new exercise pauses the timers.
+  // Persist the running countdown so a reload resumes it.
   useEffect(() => {
-    if (!showHow || paused != null) return
-    const end = timed?.endAt ?? fillerEnd
-    if (end) {
-      setPaused(end - Date.now())
-      pausedByHow.current = true
+    if (paused != null) return
+    const t = aw.timer
+    if (t && t.idx === aw.idx && t.restEnd === restEnd && t.fillerEnd === fillerEnd && t.timed === timed) return
+    update((w) => (w.idx === aw.idx ? { ...w, timer: { idx: w.idx, restEnd, fillerEnd, timed } } : w))
+  }, [restEnd, fillerEnd, timed, paused, aw.idx, aw.timer, update])
+
+  // Screen wake lock (with a visible fallback) for the whole session.
+  useEffect(() => {
+    void keepAwake(true).then((ok) => setWakeFail(!ok))
+    return () => void keepAwake(false)
+  }, [])
+
+  // Back from another app / screen lock: re-acquire the wake lock, resume audio and say where we are.
+  const sayWhere = useRef<() => void>(() => {})
+  sayWhere.current = () => {
+    if (step.kind === 'rest') {
+      const left = Math.max(0, Math.round(((restEnd ?? Date.now()) - Date.now()) / 1000))
+      const ni = nextWork(aw, aw.idx + 1)
+      say(`Repos, encore ${left} secondes.${ni >= 0 ? ` Ensuite : ${describeStep(effectiveStep(aw, ni), profile.bodyweightKg).title}.` : ''}`, true)
+    } else {
+      say(describeStep(step, profile.bodyweightKg).speech, true)
     }
-  }, [showHow, timed, fillerEnd, paused])
+  }
+  useEffect(
+    () =>
+      onVisible(() => {
+        void keepAwake(true).then((ok) => setWakeFail(!ok))
+        unlockAudio()
+        setNow(Date.now())
+        sayWhere.current()
+      }),
+    [],
+  )
 
   // --- clock ---
   useEffect(() => {
@@ -228,7 +269,9 @@ function Player({
     if (step.kind !== 'rest' || restEnd == null || paused != null) return
     const left = (restEnd - now) / 1000
     const ni = nextWork(aw, aw.idx + 1)
-    if (left <= 10.2 && left > 9.8 && step.sec > 25 && ni >= 0) {
+    if (cued.current.idx !== aw.idx) cued.current = { idx: aw.idx }
+    if (left <= 10 && left > 3 && !cued.current.ten && step.sec > 25 && ni >= 0) {
+      cued.current.ten = true
       say(`Dans 10 secondes : ${describeStep(effectiveStep(aw, ni), profile.bodyweightKg).speech}`)
     }
     if (left <= 3 && left > 0 && Math.abs(left - Math.round(left)) < 0.11) bip(660, 120)
@@ -259,7 +302,7 @@ function Player({
     if (timed.phase === 'ready' || timed.phase === 'between') {
       bip(1046, 300)
       vibrate(200)
-      if (timed.phase === 'ready' && voice) speak('Go')
+      if (timed.phase === 'ready' && voice) speak('Go', { priority: true })
       setTimed({ phase: 'hang', rep: timed.rep, endAt: Date.now() + step.target * 1000 })
     } else if (timed.phase === 'hang') {
       bip(523, 400)
@@ -268,7 +311,7 @@ function Player({
         setTimed({ phase: 'between', rep: timed.rep + 1, endAt: Date.now() + (step.repeatRest ?? 10) * 1000 })
       } else {
         setTimed(null)
-        if (voice) speak('Terminé')
+        if (voice) speak('Terminé', { priority: true })
         advance(workLog())
       }
     }
@@ -288,12 +331,19 @@ function Player({
     return { durationSec: Math.round(Math.max(0, step.target - leftSec)) }
   }
 
-  const closeHow = () => {
-    setShowHow(false)
-    if (pausedByHow.current && paused != null) {
-      pausedByHow.current = false
-      togglePause()
-    }
+  const closeHow = () => setShowHow(false)
+
+  /** Skip a rest or a set, keeping a 5 s window to undo it. */
+  const skip = (log?: ActiveWorkout['logs'][number]) => {
+    setUndo({ prev: aw, until: Date.now() + 5000 })
+    advance(log)
+  }
+  const undoSkip = () => {
+    if (!undo) return
+    announced.current = ''
+    const prev = undo.prev
+    update(() => prev)
+    setUndo(null)
   }
 
   const togglePause = () => {
@@ -365,7 +415,7 @@ function Player({
     })
   }
 
-  const remainingSec = aw.plan.steps.slice(aw.idx).reduce((t, s) => t + (s.kind === 'rest' ? s.sec : 30), 0)
+  const remainingSec = planSeconds(aw.plan.steps.slice(aw.idx), EXERCISE_BY_ID)
   const ni = nextWork(aw, aw.idx + (step.kind === 'rest' ? 1 : 1))
   const nextDesc = ni >= 0 ? describeStep(effectiveStep(aw, ni), profile.bodyweightKg) : null
   const nextIsFiller = ni >= 0 && aw.plan.steps[ni].kind === 'work' && (aw.plan.steps[ni] as { filler?: boolean }).filler
@@ -383,6 +433,10 @@ function Player({
         </button>
       </div>
       <div className="progress"><div style={{ width: `${(aw.idx / total) * 100}%` }} /></div>
+      {wakeFail && <div className="warn small" style={{ textAlign: 'center' }}>Garde l’écran allumé : la mise en veille automatique n’a pas pu être bloquée.</div>}
+      {undo && now < undo.until && (
+        <button className="btn-ghost" onClick={undoSkip}>↶ Annuler</button>
+      )}
 
       {step.kind === 'rest' ? (
         <div className="player-main">
@@ -435,7 +489,7 @@ function Player({
           )}
           <div className="row">
             <button className="grow" onClick={() => setRestEnd((e) => (e ?? Date.now()) + 30000)}>+30 s</button>
-            <button className="grow" onClick={() => advance()}>Passer le repos</button>
+            <button className="grow" onClick={() => skip()}>Passer le repos</button>
           </div>
         </div>
       ) : (
@@ -445,9 +499,9 @@ function Player({
           <div className="player-ex">{d!.title}</div>
           {showHow ? (
             <div className="card">
-              {isNew(step.exerciseId) && <div className="badge" style={{ marginBottom: 6 }}>Nouvel exercice{paused != null ? ' · minuteur en pause' : ''}</div>}
+              {isNew(step.exerciseId, step.setNumber) && <div className="badge" style={{ marginBottom: 6 }}>Nouvel exercice</div>}
               <HowToCard exerciseId={step.exerciseId} />
-              <button className="btn-primary" style={{ width: '100%', marginTop: 8 }} onClick={closeHow}>Compris</button>
+              <button className="btn-ghost" style={{ width: '100%', marginTop: 8 }} onClick={closeHow}>Masquer</button>
             </div>
           ) : (
             <button className="btn-ghost small" onClick={() => setShowHow(true)}>? Comment faire</button>
@@ -529,7 +583,7 @@ function Player({
               {ex.cues.slice(0, 3).map((c, i) => <li key={i}>{c}</li>)}
             </ul>
           )}
-          <button className="btn-ghost" onClick={() => advance(workLog({ skipped: true }))}>Sauter cette série</button>
+          <button className="btn-ghost" onClick={() => skip(workLog({ skipped: true }))}>Sauter cette série</button>
         </div>
       )}
     </div>

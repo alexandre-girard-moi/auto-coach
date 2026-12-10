@@ -20,7 +20,7 @@ Items marked **[consensus]** are coaching consensus, not backed by a specific tr
 - Light "tendon" no-hang (Baar, Abrahangs):
   - Under 10 min, at least 6 h between bouts. Based on lab data; weak evidence (https://pmc.ncbi.nlm.nih.gov/articles/PMC5371618).
   - 30–50% of max, effort ≤ 4/10, no pump.
-  - Gilmore, Abrahamsson, Baar 2024 (observational): low-intensity daily work was as effective as max hangs, and the two add up (https://pmc.ncbi.nlm.nih.gov/articles/PMC11576708/).
+  - Gilmore, Abrahamsson, Baar 2024 (observational study, not a randomized trial): low-intensity daily work was as effective as max hangs, and the two add up (https://pmc.ncbi.nlm.nih.gov/articles/PMC11576708/).
 - Skip on hard climbing days, or do it at least 6 h away from the session. Skip if fingers are sore.
 - 2-finger work: only after 8 weeks or more of 4- and 3-finger work, at ≤ 50–60% of the 4-finger load, open hand, slow loading. No monos.
 
@@ -65,7 +65,7 @@ Evidence is limited for session structure. Rest intervals, attempts per problem 
 - Rest between limit attempts, 3 min:
   - Watts et al. 2008 (Int J Exerc Sci 1(2):62-70): 3 min rest kept repeated max hangs better than 1 min. Only 5 subjects.
   - White & Olsen 2010 (JSCR, doi 10.1519/JSC.0b013e3181cf75bd): elite competition bouldering averaged ~3 attempts per problem, ~29 s per attempt, ~114 s rest.
-- Fill rests with walking or mobility, not easy climbing or hangs. Krupková, Tufano & Baláš 2024 (Front Sports Act Living, doi 10.3389/fspor.2024.1480205): finger performance fell 18 % after walking recovery, versus 27–30 % after easy climbing or hanging.
+- Fill rests with walking or mobility, not easy climbing or hangs. Krupková, Tufano & Baláš 2024 compared recovery modes (what to do during the rest), not rest durations or weekly frequency (Front Sports Act Living, doi 10.3389/fspor.2024.1480205): finger performance fell 18 % after walking recovery, versus 27–30 % after easy climbing or hanging.
 - Warm-up: Han et al. 2025 (JSSM, doi 10.52082/jssm.2025.84) found that warm-ups do not raise finger strength. Their role is tissue preparation: pulley bowstringing increases with load (Schweizer 2001, J Biomech).
 - Variety and movement repertoire:
   - Hacques, Komar & Seifert 2024 (RQES, doi 10.1080/02701367.2023.2300967): learners who chose when to switch routes became more flexible movers.
@@ -88,4 +88,7 @@ App rules:
   - style of the day, plus "climb it another way" drills.
 - Technique session: easy problems with technique drills, chosen when the fingers or general fatigue are not recovered.
 - At most 2 limit sessions in 7 days, and none less than 60 h after the previous one. A third weekly session is volume or technique.
+- At most 4 intense finger exposures (limit climbing or max finger work) per 7 days. This cap is a prudent choice by the app, not a study result (frequency evidence is conflicting, Quarmby 2023).
+- Max finger work starts with a stepped warm-up: 4 × 7 s at about 40 / 60 / 75 / 85 % of the target load, 45 s apart, then 2 min (plus 2 × 5 s at 90 % and 3 min before a max test). Weighted pull-ups use ramp sets at 50 % × 3 and 75 % × 2. Limit and mixed climbing warm-ups include progressive finger loading (Schweizer 2001: pulley load rises with grip load).
+- Rests are filled with low-cost fillers (no grip next to finger work) and short dynamic mobility, keeping 90 s of real rest before max-intensity sets and 60 s otherwise.
 - The current level goes up automatically after 3 sends of the next level within 60 days.

@@ -148,7 +148,8 @@ export function climbGuide(type: ClimbPlanType, input: EngineInput): ClimbGuide 
       why: [],
       warmup: [
         ...warmBase,
-        `5 min : 2–3 blocs ${name(lv(-1))} puis 1–2 mouvements durs sur un ${font ? lv(0).label : lv(0).label.toLowerCase()} (sans forcer).`,
+        '3 suspensions de 10 s sur des réglettes de plus en plus petites (ou au Penta à 40 / 60 / 75 %), 1 min entre chaque.',
+        `5 min : 2 blocs ${name(lv(-1))} à réglettes, puis 1–2 mouvements durs sur un ${font ? lv(0).label : lv(0).label.toLowerCase()} (sans forcer).`,
       ],
       main: [
         `Choisis 3 à 5 blocs ${targets.map(name).join(' ou ')} que tu ne réussis pas du premier coup.`,
@@ -170,7 +171,7 @@ export function climbGuide(type: ClimbPlanType, input: EngineInput): ClimbGuide 
       type,
       title: PLAN_LABEL.volume,
       why: [],
-      warmup: warmBase,
+      warmup: [...warmBase, '2–3 blocs à réglettes de plus en plus petites avant d’attaquer la série (montée en charge des doigts).'],
       main: [
         `15–20 blocs ${targets.map(name).join(' et ')}, 1 à 2 essais chacun.`,
         `Style du jour : ${style}. Va chercher des blocs que tu évites d’habitude.`,

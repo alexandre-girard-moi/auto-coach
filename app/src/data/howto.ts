@@ -82,6 +82,30 @@ export const HOWTO: Record<string, HowTo> = {
     harder: 'Indique « Trop facile » : la charge passe à 85 %.',
     video: 'hangboard repeaters 10 6 protocol',
   },
+  'thoracic-rotation': {
+    setup: 'À quatre pattes sur le sol, mains sous les épaules, genoux sous les hanches.',
+    steps: ['Pose une main derrière la tête.', 'Tourne le haut du dos pour amener le coude vers le plafond, en suivant du regard.', 'Ramène le coude vers le bras d’appui.', 'Change de côté à mi-temps.'],
+    mistakes: ['Bouger le bassin', 'Forcer l’amplitude'],
+    video: 'quadruped thoracic rotation mobility',
+  },
+  'frog-dynamic': {
+    setup: 'À quatre pattes, genoux écartés plus larges que les hanches, pieds en dehors.',
+    steps: ['Recule doucement les fesses vers les talons.', 'Reviens en avant.', 'Va un peu plus loin à chaque passage, sans douleur.'],
+    mistakes: ['Creuser le bas du dos', 'Rebondir'],
+    video: 'dynamic frog stretch rock back',
+  },
+  'active-high-step': {
+    setup: 'Debout, une main sur un mur si besoin pour l’équilibre (pas d’appui sur la jambe).',
+    steps: ['Monte un genou le plus haut possible devant toi, sans t’aider des mains.', 'Tiens 2 s en haut.', 'Redescends lentement, puis change de jambe.'],
+    easier: 'Genou un peu moins haut.',
+    video: 'active hip flexion mobility climbing high step',
+  },
+  'deep-squat': {
+    setup: 'Debout, pieds un peu plus larges que les hanches, pointes légèrement ouvertes.',
+    steps: ['Descends le plus bas possible en gardant les talons au sol.', 'Pousse les genoux vers l’extérieur avec les coudes.', 'Balance-toi doucement d’un côté à l’autre en respirant.'],
+    easier: 'Tiens un montant de porte ou pose une cale sous les talons.',
+    video: 'deep squat hold mobility',
+  },
   lockoff: {
     setup: 'Suspendu à la barre, prise en supination ou pronation.',
     steps: ['Monte en traction complète.', 'Redescends jusqu’à avoir les coudes à 90° et bloque la position 5–8 s.', 'Remonte puis bloque à 120° (bras presque tendus).'],

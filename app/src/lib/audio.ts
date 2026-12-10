@@ -27,6 +27,7 @@ export function beep(freq = 880, ms = 160, volume = 0.25) {
 }
 
 let frVoice: SpeechSynthesisVoice | undefined
+let queued = 0
 function pickVoice() {
   if (typeof speechSynthesis === 'undefined') return
   frVoice = speechSynthesis.getVoices().find((v) => v.lang.toLowerCase().startsWith('fr'))
@@ -36,10 +37,24 @@ if (typeof speechSynthesis !== 'undefined') {
   speechSynthesis.onvoiceschanged = pickVoice
 }
 
-export function speak(text: string) {
+/**
+ * Queued speech: messages play one after the other (the browser queues utterances).
+ * Only priority messages (go / stop cues) cut what is being said. A backlog older than
+ * a few messages is dropped so announcements never lag far behind the timer.
+ */
+export function speak(text: string, opts: { priority?: boolean } = {}) {
   if (typeof speechSynthesis === 'undefined') return
-  speechSynthesis.cancel()
+  if (opts.priority || queued >= 3) {
+    speechSynthesis.cancel()
+    queued = 0
+  }
+  // iOS sometimes leaves the synthesis paused after the page was hidden.
+  if (speechSynthesis.paused) speechSynthesis.resume()
   const u = new SpeechSynthesisUtterance(text)
+  queued++
+  u.onend = u.onerror = () => {
+    queued = Math.max(0, queued - 1)
+  }
   u.lang = 'fr-FR'
   if (frVoice) u.voice = frVoice
   u.rate = 1.05
@@ -47,18 +62,37 @@ export function speak(text: string) {
 }
 
 let lock: WakeLockSentinel | null = null
-export async function keepAwake(on: boolean) {
+/**
+ * Screen wake lock. Returns false when it could not be obtained (unsupported, low battery…)
+ * so the UI can ask the user to keep the screen on. The browser releases the lock when the
+ * page is hidden: call again on visibilitychange.
+ */
+export async function keepAwake(on: boolean): Promise<boolean> {
   try {
-    if (on && 'wakeLock' in navigator && !lock) {
+    if (on) {
+      if (lock) return true
+      if (!('wakeLock' in navigator)) return false
       lock = await navigator.wakeLock.request('screen')
       lock.addEventListener('release', () => (lock = null))
-    } else if (!on && lock) {
+      return true
+    }
+    if (lock) {
       await lock.release()
       lock = null
     }
+    return true
   } catch {
-    /* not supported */
+    return false
   }
+}
+
+/** Re-acquires the wake lock and resumes audio when the page becomes visible again. */
+export function onVisible(fn: () => void) {
+  const h = () => {
+    if (document.visibilityState === 'visible') fn()
+  }
+  document.addEventListener('visibilitychange', h)
+  return () => document.removeEventListener('visibilitychange', h)
 }
 
 export function vibrate(pattern: number | number[]) {

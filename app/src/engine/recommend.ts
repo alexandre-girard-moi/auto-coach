@@ -286,7 +286,7 @@ export function recommend(rawInput: EngineInput, forcedFocus?: Focus, opts: Reco
       ...light,
       reasons: [
         'Objectif de la semaine atteint, pas de fatigue particulière : 10 min de no-hang léger pour entretenir les tendons sans gêner la récupération.',
-        'Le travail léger et fréquent des doigts s’ajoute au travail intense (Gilmore et al., 2024). Tu peux aussi simplement te reposer.',
+        'Le travail léger et fréquent des doigts s’ajoute au travail intense (Gilmore et al., 2024, étude observationnelle). Tu peux aussi simplement te reposer.',
       ],
     }
   }

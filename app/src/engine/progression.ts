@@ -66,11 +66,22 @@ export function suggest(ex: Exercise, input: EngineInput): Suggestion {
   if (ex.id === 'finger-test') return suggestFingerTest(ex, input)
   if (ex.id === 'repeater-nohang') return suggestRepeater(ex, input, hist, pain)
   if (ex.id === 'light-nohang') {
-    const lastLoads = lastLoadByVariant(hist)
+    // With a max reference (test or clean max hangs): aim ~35 % of it (30–40 % band, Gilmore 2024).
+    const ref = fingerReference(input)
+    const fromRef: Record<string, number> = {}
+    if (ref) {
+      const four = ref['4 doigts semi-arqué']
+      const three = ref['3 doigts tendu'] ?? (four != null ? four * 0.85 : undefined)
+      if (four != null) fromRef['4 doigts'] = roundTo(four * 0.35, 0.5)
+      if (three != null) fromRef['3 doigts'] = roundTo(three * 0.35, 0.5)
+    }
+    const hasRef = Object.keys(fromRef).length > 0
     return {
       target: ex.targetMin,
-      loadByVariant: lastLoads,
-      note: 'Protocole de référence. Pas d’augmentation automatique : effort ≤ 4/10.',
+      loadByVariant: hasRef ? fromRef : lastLoadByVariant(hist),
+      note: hasRef
+        ? 'Charge ≈ 35 % de ta force max mesurée (zone 30–40 %). Effort ≤ 4/10, pas d’augmentation automatique.'
+        : 'Protocole de référence. Pas d’augmentation automatique : effort ≤ 4/10.',
     }
   }
   return suggestBodyweight(ex, hist, pain)

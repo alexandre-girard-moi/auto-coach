@@ -32,6 +32,7 @@ export type ExerciseTag =
   | 'epaules'
   | 'recuperation'
   | 'tirage'
+  | 'mobilite'
 
 export type Equipment =
   | 'pullupBar'

@@ -8,7 +8,7 @@ import { dayKey } from '../engine/context'
 import { computeRecovery } from '../engine/recovery'
 import { useEngineInput } from '../hooks/useEngine'
 import { loadClimb, saveClimb, startClimb, type ActiveClimb } from '../lib/activeClimb'
-import { beep, keepAwake, speak, unlockAudio, vibrate } from '../lib/audio'
+import { beep, keepAwake, onVisible, speak, unlockAudio, vibrate } from '../lib/audio'
 import { fmtClock } from '../lib/format'
 import { ChipPicker, PainPicker, range } from '../components/Form'
 
@@ -44,13 +44,19 @@ export default function ClimbSession() {
     })
   }, [])
 
-  useEffect(() => {
-    void keepAwake(!!climb)
-    return () => void keepAwake(false)
-  }, [climb])
-
   if (!input) return null
-  if (!climb) return <ClimbStart onStart={(t) => { unlockAudio(); setClimb(startClimb(t, input.profile.gradeScale)) }} />
+  if (!climb) {
+    return (
+      <ClimbStart
+        onStart={(t) => {
+          unlockAudio()
+          // Speaking inside the tap unlocks speech synthesis on iOS.
+          if (input.profile.voice) speak('C’est parti, commence par l’échauffement', { priority: true })
+          setClimb(startClimb(t, input.profile.gradeScale))
+        }}
+      />
+    )
+  }
   return <ClimbPlayer climb={climb} update={update} profile={input.profile} />
 }
 
@@ -91,7 +97,31 @@ function ClimbPlayer({ climb, update, profile }: { climb: ActiveClimb; update: (
   const scale = scaleById(climb.scale)
   const guide = useMemo(() => (input ? climbGuide(climb.type, { ...input, now: new Date(climb.startedAt) }) : undefined), [input, climb.type, climb.startedAt])
   const projects = useMemo(() => (input ? openProjects({ ...input, now: new Date() }) : []), [input])
-  const say = useCallback((t: string) => profile.voice && speak(t), [profile.voice])
+  const say = useCallback((t: string, priority = false) => profile.voice && speak(t, { priority }), [profile.voice])
+  const [wakeFail, setWakeFail] = useState(false)
+
+  // Screen wake lock for the whole session, re-acquired when coming back to the app.
+  useEffect(() => {
+    void keepAwake(true).then((ok) => setWakeFail(!ok))
+    return () => void keepAwake(false)
+  }, [])
+  const sayWhere = useRef<() => void>(() => {})
+  sayWhere.current = () => {
+    if (climb.restEnd != null) {
+      const left = Math.max(0, Math.round((climb.restEnd - Date.now()) / 1000))
+      if (left > 0) say(`Repos, encore ${left} secondes`, true)
+    }
+  }
+  useEffect(
+    () =>
+      onVisible(() => {
+        void keepAwake(true).then((ok) => setWakeFail(!ok))
+        unlockAudio()
+        setNow(Date.now())
+        sayWhere.current()
+      }),
+    [],
+  )
   const bip = useCallback((f = 880, ms = 160) => profile.sounds && beep(f, ms), [profile.sounds])
 
   useEffect(() => {
@@ -111,7 +141,7 @@ function ClimbPlayer({ climb, update, profile }: { climb: ActiveClimb; update: (
       lastBeep.current = 0
       bip(1046, 400)
       vibrate([200, 100, 200])
-      say(climb.current != null ? 'C’est reparti, nouvel essai' : 'Repos terminé, choisis ton prochain bloc')
+      say(climb.current != null ? 'C’est reparti, nouvel essai' : 'Repos terminé, choisis ton prochain bloc', true)
       update((c) => ({ ...c, restEnd: null }))
     }
   }, [now, climb.restEnd, climb.current, bip, say, update])
@@ -151,6 +181,7 @@ function ClimbPlayer({ climb, update, profile }: { climb: ActiveClimb; update: (
       {climb.phase !== 'summary' && (
         <button className="btn-ghost" onClick={() => update((c) => ({ ...c, phase: 'summary', restEnd: null }))}>Terminer</button>
       )}
+      {wakeFail && <div className="warn small" style={{ width: '100%', textAlign: 'center' }}>Garde l’écran allumé : la mise en veille automatique n’a pas pu être bloquée.</div>}
     </div>
   )
 

@@ -72,7 +72,9 @@ export function describeStep(step: WorkoutStep, bodyweight: number): { title: st
     target += ` · ${fmtKg(step.loadKg)}`
     speech += `, plus ${String(step.loadKg).replace('.', ',')} kilos`
   } else if (step.loadKg != null) {
-    target += ` · charge ${step.loadKg} kg (balance ≈ ${Math.round((bodyweight - step.loadKg) * 10) / 10} kg)`
+    const scale = Math.round((bodyweight - step.loadKg) * 10) / 10
+    target += ` · charge ${step.loadKg} kg (balance ≈ ${scale} kg)`
+    speech += `, balance à ${String(scale).replace('.', ',')} kilos`
   }
   if (step.levelLabel) speech += `. Version : ${step.levelLabel}`
   if (step.variant) {

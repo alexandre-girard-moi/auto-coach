@@ -15,6 +15,21 @@ interface Candidate {
 
 const TRAINING_FOCUS: Focus[] = ['maxStrength', 'power', 'complementary']
 
+export const TRAINING_AUTO = -1
+
+/**
+ * Weekly strength-session target. In "free" mode it depends on how much the user climbs:
+ * climbing stays the priority (Saeterbakken 2024: extra strength work did not improve bouldering
+ * on its own), and the studies that improved finger strength used 2 sessions a week
+ * (Devise 2022, Hermans 2022). 0-1 climb a week: 3 sessions, 2+ climbs: 2 (+ light fingers on free days).
+ */
+export function trainingTarget(input: EngineInput, climbWeek: number): number {
+  const t = input.profile.weeklyTraining
+  if (t !== TRAINING_AUTO) return t
+  const climbs = Math.max(input.profile.weeklyClimbing, climbWeek)
+  return climbs >= 2 ? 2 : 3
+}
+
 function daysSince(input: EngineInput, pred: (f: Focus | undefined, type: string) => boolean): number {
   const last = input.sessions
     .filter((s) => !s.planned && new Date(s.date) <= input.now && pred(s.focus, s.type))
@@ -127,7 +142,7 @@ export function recommend(input: EngineInput, forcedFocus?: Focus, opts: Recomme
   const daysMax = daysSince(input, (f) => f === 'maxStrength')
   const daysPower = daysSince(input, (f) => f === 'power')
   const daysComp = daysSince(input, (f) => f === 'complementary')
-  const deficit = input.profile.weeklyTraining - trainingWeek
+  const deficit = trainingTarget(input, climbWeek) - trainingWeek
 
   // Max strength
   {

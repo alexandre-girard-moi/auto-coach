@@ -218,6 +218,7 @@ export interface UserProfile {
   mainGoal: 'maxStrength' | 'power' | 'general'
   secondaryGoal: 'power' | 'maxStrength' | 'general'
   weeklyClimbing: number
+  /** Strength sessions per week; TRAINING_AUTO (-1) lets the coach decide from the context. */
   weeklyTraining: number
   sessionMinMin: number
   sessionMaxMin: number

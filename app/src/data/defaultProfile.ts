@@ -12,7 +12,7 @@ export const DEFAULT_PROFILE: UserProfile = {
   mainGoal: 'maxStrength',
   secondaryGoal: 'power',
   weeklyClimbing: 2,
-  weeklyTraining: 2,
+  weeklyTraining: -1, // TRAINING_AUTO: the coach adapts to the context
   sessionMinMin: 10,
   sessionMaxMin: 30,
   equipment: ['pullupBar', 'penta', 'pentaHang', 'weights', 'band', 'gripRing', 'floor'],

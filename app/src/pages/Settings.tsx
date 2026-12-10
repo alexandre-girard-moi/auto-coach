@@ -6,6 +6,7 @@ import { DEFAULT_RULES, type Rules } from '../data/rules'
 import { STRUCTURES } from '../domain/structures'
 import type { Equipment, IntensityTier, UserProfile } from '../domain/types'
 import { ChipPicker, LevelPicker, range } from '../components/Form'
+import { TRAINING_AUTO } from '../engine/recommend'
 
 const EQUIPMENT: { id: Equipment; label: string }[] = [
   { id: 'pullupBar', label: 'Barre de traction' },
@@ -67,7 +68,7 @@ export default function Settings() {
         <ChipPicker label="Objectif secondaire" options={['power', 'maxStrength', 'general'] as const} value={profile.secondaryGoal} onChange={(v) => set('secondaryGoal', v)} render={(v) => ({ maxStrength: 'Force max', power: 'Puissance', general: 'Renforcement' })[v]} />
         <ChipPicker label="Jours de grimpe" options={['auto', 'manual'] as const} value={profile.climbScheduling ?? 'auto'} onChange={(v) => set('climbScheduling', v)} render={(v) => (v === 'auto' ? 'Le coach propose' : 'Je décide')} />
         <ChipPicker label="Séances d’escalade / semaine" options={range(0, 5)} value={profile.weeklyClimbing} onChange={(v) => set('weeklyClimbing', v)} />
-        <ChipPicker label="Séances de prépa / semaine" options={range(0, 5)} value={profile.weeklyTraining} onChange={(v) => set('weeklyTraining', v)} />
+        <ChipPicker label="Séances de prépa / semaine" options={[TRAINING_AUTO, ...range(0, 5)]} value={profile.weeklyTraining} onChange={(v) => set('weeklyTraining', v)} render={(v) => (v === TRAINING_AUTO ? 'Libre (le coach adapte)' : String(v))} />
         <ChipPicker label="Durée max d’une séance (min)" options={[10, 15, 20, 25, 30, 40, 45]} value={profile.sessionMaxMin} onChange={(v) => set('sessionMaxMin', v)} />
         <ChipPicker label="No-hang léger : max par semaine" options={range(0, 7)} value={profile.lightFingersPerWeek} onChange={(v) => set('lightFingersPerWeek', v)} />
         <label className="field">

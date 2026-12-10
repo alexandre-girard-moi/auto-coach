@@ -277,3 +277,15 @@ describe('guided bouldering', async () => {
     expect(openProjects(input({ sessions: sent }))).toEqual([])
   })
 })
+
+describe('free weekly training target', async () => {
+  const { trainingTarget, TRAINING_AUTO } = await import('./recommend')
+  it('adapts to how much the user climbs', () => {
+    const p = (weeklyClimbing: number) => input({ profile: { ...DEFAULT_PROFILE, weeklyTraining: TRAINING_AUTO, weeklyClimbing } })
+    expect(trainingTarget(p(0), 0)).toBe(3)
+    expect(trainingTarget(p(1), 0)).toBe(3)
+    expect(trainingTarget(p(1), 2)).toBe(2) // climbed more than planned this week
+    expect(trainingTarget(p(3), 0)).toBe(2)
+    expect(trainingTarget(input({ profile: { ...DEFAULT_PROFILE, weeklyTraining: 4 } }), 3)).toBe(4)
+  })
+})

@@ -4,6 +4,7 @@ import { saveProfile } from '../db/db'
 import { DEFAULT_PROFILE } from '../data/defaultProfile'
 import type { Equipment, UserProfile } from '../domain/types'
 import { ChipPicker, LevelPicker, range } from '../components/Form'
+import { TRAINING_AUTO } from '../engine/recommend'
 
 const EQUIPMENT: { id: Equipment; label: string }[] = [
   { id: 'pullupBar', label: 'Barre de traction' },
@@ -43,7 +44,7 @@ export default function Welcome({ onDone }: { onDone: () => void }) {
         <input type="number" inputMode="decimal" value={p.weightedPullupExperienceKg} onChange={(e) => set('weightedPullupExperienceKg', Number(e.target.value))} />
       </label>
       <ChipPicker label="Séances de grimpe par semaine" options={range(0, 5)} value={p.weeklyClimbing} onChange={(v) => set('weeklyClimbing', v)} />
-      <ChipPicker label="Séances de prépa par semaine" options={range(1, 4)} value={p.weeklyTraining} onChange={(v) => set('weeklyTraining', v)} />
+      <ChipPicker label="Séances de prépa par semaine" options={[TRAINING_AUTO, ...range(1, 4)]} value={p.weeklyTraining} onChange={(v) => set('weeklyTraining', v)} render={(v) => (v === TRAINING_AUTO ? 'Libre (le coach adapte)' : String(v))} />
       <ChipPicker label="Durée max d’une séance (min)" options={[15, 20, 25, 30, 40]} value={p.sessionMaxMin} onChange={(v) => set('sessionMaxMin', v)} />
       <div className="field" style={{ marginTop: 10 }}>
         <div className="muted small" style={{ marginBottom: 4 }}>Ton matériel</div>

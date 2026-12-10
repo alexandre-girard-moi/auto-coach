@@ -37,8 +37,11 @@ const hardClimb = (id: number, h: number): ActivitySession => ({
 })
 
 describe('recommendation engine', () => {
-  it('fresh user gets a max strength session that fits the time budget', () => {
-    const r = recommend(input())
+  it('fresh user: climbing first (coach picks the days), else a max strength session that fits the time budget', () => {
+    const first = recommend(input())
+    expect(first.focus).toBe('climbing')
+    expect(first.climb?.type).toBe('limit')
+    const r = recommend(input(), undefined, { noClimbToday: true })
     expect(r.focus).toBe('maxStrength')
     expect(r.plan).toBeDefined()
     expect(r.plan!.estimatedMin).toBeLessThanOrEqual(DEFAULT_PROFILE.sessionMaxMin + 2)

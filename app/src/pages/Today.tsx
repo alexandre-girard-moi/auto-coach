@@ -13,6 +13,7 @@ import { loadClimb } from '../lib/activeClimb'
 import { effectiveLevel, PLAN_LABEL } from '../engine/climbing'
 import { fmtDate } from '../lib/format'
 
+const NO_CLIMB_KEY = 'auto-coach.no-climb'
 const PICKABLE: Focus[] = ['maxStrength', 'power', 'complementary', 'lightFingers', 'activeRecovery']
 
 export default function Today() {
@@ -30,6 +31,14 @@ export default function Today() {
 
   // Level-up: 3 boulders of the next colour sent within 60 days.
   const [levelUp, setLevelUp] = useState<string | undefined>()
+  // "No gym today": remembered for the day only.
+  const [noClimb, setNoClimb] = useState<string | null>(() => localStorage.getItem(NO_CLIMB_KEY))
+  const setNoClimbToday = (on: boolean) => {
+    const v = on ? dayKey(new Date()) : null
+    if (v) localStorage.setItem(NO_CLIMB_KEY, v)
+    else localStorage.removeItem(NO_CLIMB_KEY)
+    setNoClimb(v)
+  }
   useEffect(() => {
     if (!input) return
     const eff = effectiveLevel({ ...input, now: new Date() })
@@ -39,7 +48,7 @@ export default function Today() {
     }
   }, [input])
 
-  const rec = useMemo(() => (input ? recommend({ ...input, now: new Date() }, forced) : undefined), [input, forced, tick])
+  const rec = useMemo(() => (input ? recommend({ ...input, now: new Date() }, forced, { noClimbToday: noClimb === dayKey(new Date()) }) : undefined), [input, forced, tick, noClimb])
   const active = loadActive()
   const activeClimb = loadClimb()
 
@@ -98,6 +107,9 @@ export default function Today() {
       <div className="card accent">
         <div className="row spread">
           <span className="badge">{forced ? 'Ton choix' : 'Recommandé'}</span>
+          {noClimb === dayKey(new Date()) && !forced && (
+            <button className="chip" onClick={() => setNoClimbToday(false)}>↺ Je peux grimper finalement</button>
+          )}
           {rec.plan && <span className="muted small">~{rec.plan.estimatedMin} min</span>}
         </div>
         <h2 style={{ fontSize: '1.4rem', margin: '8px 0 4px' }}>{rec.title}</h2>
@@ -144,7 +156,10 @@ export default function Today() {
             <Link className="btn btn-primary btn-big" style={{ marginTop: 12 }} to="/climb">
               {activeClimb ? 'Reprendre la séance de bloc' : 'Commencer la séance guidée'}
             </Link>
-            <Link className="btn btn-ghost" style={{ marginTop: 6 }} to="/log/climb">Enregistrer sans guidage</Link>
+            <div className="row" style={{ marginTop: 6 }}>
+              <button className="grow" onClick={() => setNoClimbToday(true)}>Pas de salle aujourd’hui</button>
+              <Link className="btn btn-ghost grow" to="/log/climb">Enregistrer sans guidage</Link>
+            </div>
           </>
         )}
         {rec.option && (

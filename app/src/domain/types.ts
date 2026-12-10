@@ -210,6 +210,8 @@ export interface UserProfile {
   /** Grade scale of the gym (see data/grades.ts) and current level in it. */
   gradeScale: string
   currentLevel: string
+  /** 'auto': the coach proposes climbing days; 'manual': only days the user plans. */
+  climbScheduling?: 'auto' | 'manual'
   bodyweightKg: number
   maxPullups: number
   weightedPullupExperienceKg: number

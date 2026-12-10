@@ -65,6 +65,7 @@ export default function Settings() {
         {numField('Lest déjà utilisé en tractions (kg)', 'weightedPullupExperienceKg', 0.5)}
         <ChipPicker label="Objectif principal" options={['maxStrength', 'power', 'general'] as const} value={profile.mainGoal} onChange={(v) => set('mainGoal', v)} render={(v) => ({ maxStrength: 'Force max', power: 'Puissance', general: 'Général' })[v]} />
         <ChipPicker label="Objectif secondaire" options={['power', 'maxStrength', 'general'] as const} value={profile.secondaryGoal} onChange={(v) => set('secondaryGoal', v)} render={(v) => ({ maxStrength: 'Force max', power: 'Puissance', general: 'Renforcement' })[v]} />
+        <ChipPicker label="Jours de grimpe" options={['auto', 'manual'] as const} value={profile.climbScheduling ?? 'auto'} onChange={(v) => set('climbScheduling', v)} render={(v) => (v === 'auto' ? 'Le coach propose' : 'Je décide')} />
         <ChipPicker label="Séances d’escalade / semaine" options={range(0, 5)} value={profile.weeklyClimbing} onChange={(v) => set('weeklyClimbing', v)} />
         <ChipPicker label="Séances de prépa / semaine" options={range(0, 5)} value={profile.weeklyTraining} onChange={(v) => set('weeklyTraining', v)} />
         <ChipPicker label="Durée max d’une séance (min)" options={[10, 15, 20, 25, 30, 40, 45]} value={profile.sessionMaxMin} onChange={(v) => set('sessionMaxMin', v)} />

@@ -40,7 +40,12 @@ export function recoverySummary(rec: RecoveryState[]): string {
     .join(' · ')
 }
 
-export function recommend(input: EngineInput, forcedFocus?: Focus): Recommendation & { recovery: RecoveryState[] } {
+export interface RecommendOptions {
+  /** The user said they cannot go to the gym today. */
+  noClimbToday?: boolean
+}
+
+export function recommend(input: EngineInput, forcedFocus?: Focus, opts: RecommendOptions = {}): Recommendation & { recovery: RecoveryState[] } {
   const recovery = computeRecovery(input)
   const rec = recoveryMap(recovery)
   const today = dayKey(input.now)
@@ -50,7 +55,7 @@ export function recommend(input: EngineInput, forcedFocus?: Focus): Recommendati
   const realisedToday = input.sessions.filter((s) => !s.planned && dayKey(s.date) === today)
   const climbedToday = realisedToday.some((s) => s.type === 'climbing')
   const trainedToday = realisedToday.some((s) => s.type === 'training' && s.focus !== 'activeRecovery')
-  const climbPlannedToday = input.planned.some((p) => p.date === today) && !climbedToday
+  const climbPlannedToday = input.planned.some((p) => p.date === today) && !climbedToday && !opts.noClimbToday
   const climbPlannedTomorrow = input.planned.some((p) => p.date === tomorrow)
 
   const week = input.sessions.filter(
@@ -95,6 +100,27 @@ export function recommend(input: EngineInput, forcedFocus?: Focus): Recommendati
     }
     if (rec.pulling.status !== 'available') r.push('Le tirage est encore un peu fatigué : limite les mouvements très physiques.')
     push('climbing', 1000, r)
+  }
+
+  // Climbing proposed by the coach (no day planned): weekly target not reached, last climb
+  // at least 48 h ago, fingers and general fatigue recovered enough.
+  const autoClimb = (input.profile.climbScheduling ?? 'auto') === 'auto'
+  const daysClimb = daysSince(input, (_f, t) => t === 'climbing')
+  if (autoClimb && !climbPlannedToday && !climbedToday && !opts.noClimbToday && input.profile.weeklyClimbing > 0) {
+    const climbDeficit = input.profile.weeklyClimbing - climbWeek
+    const r: string[] = [
+      `Grimpe aujourd’hui si tu peux aller à la salle : ${climbWeek}/${input.profile.weeklyClimbing} séance(s) cette semaine${daysClimb === Infinity ? '' : `, dernière ${fmtDays(daysClimb)}`}.`,
+    ]
+    let blocked: string | undefined
+    if (climbDeficit <= 0) blocked = 'objectif de grimpe de la semaine atteint'
+    else if (daysClimb < 2) blocked = 'grimpe il y a moins de 48 h'
+    else if (!['available', 'partial'].includes(rec.fingers.status)) blocked = 'doigts pas assez récupérés pour grimper'
+    else if (exhausted) blocked = 'fatigue générale élevée'
+    else if (trainedToday) blocked = 'séance de prépa déjà faite aujourd’hui'
+    else if (daysSince(input, (f) => f === 'maxStrength' || f === 'power') < 1.25) blocked = 'séance de force hier : tu grimperas mieux après un jour de récupération'
+    // Grimper is the priority activity for bouldering performance (Saeterbakken 2024).
+    const score = 55 + climbDeficit * 15 + Math.min(daysClimb === Infinity ? 7 : daysClimb, 7) * 5
+    push('climbing', score, r, blocked)
   }
 
   const pullUsable = ['pulling', 'elbowFlexors'].every((k) => rec[k as StructureId].status === 'available')

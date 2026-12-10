@@ -21,7 +21,7 @@ it('6-week simulation stays balanced and safe', () => {
     const tomorrow = new Date(now.getTime() + 86400000)
     if ([2, 6].includes(tomorrow.getDay())) planned.push({ date: dayKey(tomorrow) })
     if ([2, 6].includes(dow) && !planned.some((p) => p.date === dayKey(now))) planned.push({ date: dayKey(now) })
-    const r = recommend({ now, sessions, sets, wellness: [], planned, profile: DEFAULT_PROFILE, rules: DEFAULT_RULES, exercises: EXERCISES })
+    const r = recommend({ now, sessions, sets, wellness: [], planned, profile: { ...DEFAULT_PROFILE, climbScheduling: 'manual' }, rules: DEFAULT_RULES, exercises: EXERCISES })
     let line = `${dayKey(now)} ${['D','L','M','M','J','V','S'][dow]} ${r.focus.padEnd(15)}`
     if (r.focus === 'climbing') {
       sessions.push({ id: id++, date: now.toISOString(), type: 'climbing', durationMin: 120, rpe: 8, pain: [], climbing: { sessionType: 'force', fingerFeel: 2, forearmFatigue: 3, warmupIncluded: true } })
@@ -49,4 +49,41 @@ it('6-week simulation stays balanced and safe', () => {
   expect(count('maxStrength')).toBeGreaterThanOrEqual(4)
   expect(count('rest')).toBeGreaterThanOrEqual(6)
   expect(count('lightFingers')).toBeLessThanOrEqual(6 * DEFAULT_PROFILE.lightFingersPerWeek)
+})
+
+// Same user, but letting the coach pick climbing days (nothing planned).
+it('auto climbing days: about 2 climbs a week, never right after heavy work', () => {
+  const foci: string[] = []
+  const sessions: ActivitySession[] = []
+  const sets: ExerciseSet[] = []
+  let id = 1
+  const start = new Date('2026-11-02T18:00:00')
+  const out: string[] = []
+  const types: string[] = []
+  for (let d = 0; d < 42; d++) {
+    const now = new Date(start.getTime() + d * 86400000)
+    const r = recommend({ now, sessions, sets, wellness: [], planned: [], profile: DEFAULT_PROFILE, rules: DEFAULT_RULES, exercises: EXERCISES })
+    out.push(`${dayKey(now)} ${['D', 'L', 'M', 'M', 'J', 'V', 'S'][now.getDay()]} ${r.focus} ${r.climb?.type ?? ''}`)
+    if (r.focus === 'climbing') {
+      const t = r.climb!.type
+      types.push(t)
+      sessions.push({ id: id++, date: now.toISOString(), type: 'climbing', durationMin: 110, rpe: t === 'limit' ? 8 : t === 'volume' ? 6 : 4, pain: [], climbing: { sessionType: t === 'limit' ? 'force' : t, plan: t, fingerFeel: 2, forearmFatigue: 3, warmupIncluded: true } })
+    } else if (r.plan) {
+      const sid = id++
+      sessions.push({ id: sid, date: now.toISOString(), type: r.focus === 'lightFingers' ? 'fingersLight' : 'training', focus: r.focus, durationMin: r.plan.estimatedMin, rpe: r.focus === 'lightFingers' || r.focus === 'activeRecovery' ? 3 : 8, pain: [] })
+      for (const s of r.plan.steps) if (s.kind === 'work' && s.setNumber > 0)
+        sets.push({ sessionId: sid, exerciseId: s.exerciseId, setNumber: s.setNumber, reps: s.mode === 'reps' ? 5 : s.repeats, durationSec: s.mode === 'time' ? s.target : undefined, loadKg: s.loadKg, rir: 1, variant: s.variant })
+    }
+    foci.push(r.focus)
+  }
+  if (process.env.SIM_PRINT) console.log(out.join('\n'))
+  const count = (f: string) => foci.filter((x) => x === f).length
+  expect(count('climbing')).toBeGreaterThanOrEqual(10)
+  expect(count('climbing')).toBeLessThanOrEqual(14)
+  expect(count('maxStrength') + count('power')).toBeGreaterThanOrEqual(8)
+  expect(types.filter((t) => t === 'limit').length).toBeGreaterThanOrEqual(5)
+  foci.forEach((f, i) => {
+    if (f === 'climbing') expect(['maxStrength', 'power']).not.toContain(foci[i - 1])
+    if (f === 'climbing') expect(foci[i - 1]).not.toBe('climbing')
+  })
 })

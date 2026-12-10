@@ -10,7 +10,7 @@ import type {
 } from '../domain/types'
 import { STATUS_ORDER, STRUCTURE_SHORT, STATUS_LABEL } from '../domain/structures'
 import { hoursBetween, type EngineInput } from './context'
-import { exerciseHistory, fingerReference, FINGER_TEST_EVERY_DAYS, lastFingerTest, suggest, type Suggestion } from './progression'
+import { effectiveMaxPullups, exerciseHistory, fingerReference, FINGER_TEST_EVERY_DAYS, lastFingerTest, MINOR_BLOCKED, suggest, type Suggestion } from './progression'
 import { DELOAD_FINGER_FACTOR, DELOAD_FINGER_SETS, deloadStatus } from './periodization'
 import { recoveryMap } from './recovery'
 import { FINGER_MAX_IDS, fingerMaxBlocker, lastHardClimbHours } from './fingers'
@@ -92,7 +92,9 @@ function makeCtx(input: EngineInput, recovery: RecoveryState[]): Ctx {
   const cache = new Map<string, number>()
   // Max finger work has its own readiness rule (engine/fingers.ts); other structures use the generic one.
   const blocker = (ex: Exercise) =>
-    FINGER_MAX_IDS.includes(ex.id)
+    input.profile.under18 && MINOR_BLOCKED.includes(ex.id)
+      ? 'moins de 18 ans : ni travail max des doigts, ni lest'
+      : FINGER_MAX_IDS.includes(ex.id)
       ? fingerMaxBlocker(input, rec, ex.id) ?? exerciseBlocker(ex, { ...rec, fingers: { ...rec.fingers, status: 'available' } })
       : exerciseBlocker(ex, rec)
   return {
@@ -382,7 +384,7 @@ function chooseFingerMax(ctx: Ctx, b: Builder, deload = false): Exercise {
       b.notes.push(last ? 'Test de force doigts : ça fait 6 semaines, on remesure pour recaler les charges.' : 'Premier test de force doigts : il sert à calculer tes charges.')
       return test
     }
-  } else if (!input.profile.equipment.includes('scale') && !input.profile.disabledExercises.includes('finger-test')) {
+  } else if (!input.profile.equipment.includes('scale') && input.profile.equipment.includes('penta') && !input.profile.disabledExercises.includes('finger-test')) {
     b.notes.push('Coche « Balance » dans Réglages pour activer le test de force doigts et des charges calculées.')
   }
   const rep = byId['repeater-nohang']
@@ -467,7 +469,17 @@ export function generatePlan(focus: Focus, input: EngineInput, recovery: Recover
     const grip = input.profile.pentaGrip?.trim()
     if (grip) b.notes.push(`Prise Penta : ${grip} (la même à chaque séance).`)
     if (fingerFactor < 1) b.notes.push(`Décharge doigts : ${DELOAD_FINGER_SETS} séries à −10 %.`)
-    const pull = ctx.usable(ex('weighted-pullup')) ? ex('weighted-pullup') : ctx.usable(ex('archer-pullup'), true) ? ex('archer-pullup') : undefined
+    // Pull choice from the strict pull-ups the user can do: base work up to 10, added load above,
+    // archer pull-ups (no weights) from 12.
+    const maxPull = effectiveMaxPullups(input)
+    const pull =
+      maxPull > 10 && ctx.usable(ex('weighted-pullup'))
+        ? ex('weighted-pullup')
+        : maxPull >= 12 && ex('archer-pullup') && ctx.usable(ex('archer-pullup'), true)
+          ? ex('archer-pullup')
+          : ex('pullup-base') && ctx.usable(ex('pullup-base'), true)
+            ? ex('pullup-base')
+            : undefined
     const fingersOk = fingers && ctx.usable(fingers, true)
     if (!pull && !fingersOk) {
       const why = exerciseBlocker(ex('weighted-pullup'), ctx.rec)
@@ -514,6 +526,7 @@ export function generatePlan(focus: Focus, input: EngineInput, recovery: Recover
 
   if (focus === 'power') {
     const main = ex('explosive-pullup')
+    if (effectiveMaxPullups(input) < 12) return { reason: 'Puissance : il faut d’abord 12 tractions strictes. On construit la force de base.' }
     if (!main || !ctx.usable(main)) return { reason: `Puissance impossible : ${main ? exerciseBlocker(main, ctx.rec) ?? 'exercice désactivé' : 'exercice manquant'}.` }
     warmupPull(b, ctx)
     b.paired(main, vol(main.defaultSets), pickFillers(ctx, main))
@@ -563,7 +576,17 @@ export function generatePlan(focus: Focus, input: EngineInput, recovery: Recover
 
   if (focus === 'lightFingers') {
     const light = ex('light-nohang')
-    if (!light || !ctx.usable(light)) return { reason: `Doigts pas disponibles${light ? ` (${exerciseBlocker(light, ctx.rec)})` : ''}.` }
+    if (!light || !ctx.usable(light)) {
+      const eq = new Set(input.profile.equipment)
+      const why = !light
+        ? 'exercice manquant'
+        : input.profile.disabledExercises.includes(light.id)
+          ? 'exercice désactivé dans Réglages'
+          : !light.equipment.every((e) => eq.has(e) || e === 'floor')
+            ? 'pas de matériel doigts coché (Penta)'
+            : ctx.blocker(light) ?? 'non disponible'
+      return { reason: `Pas de no-hang léger : ${why}.` }
+    }
     const fillers = [ex('finger-extension'), ex('band-external-rotation')].filter((e): e is Exercise => !!e && ctx.usable(e))
     const rep = ctx.rec.fingers.reprise
     // Finger return, first half: 4 fingers only, <= 40 % of max.

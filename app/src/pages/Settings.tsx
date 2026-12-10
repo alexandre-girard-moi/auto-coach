@@ -93,6 +93,14 @@ export default function Settings() {
           <span>Blessures passées / remarques</span>
           <textarea value={profile.injuryHistory} onChange={(e) => set('injuryHistory', e.target.value)} />
         </label>
+        <label className="row" style={{ gap: 8 }}>
+          <input type="checkbox" checked={!!profile.under18} onChange={(e) => set('under18', e.target.checked)} />
+          <span>Moins de 18 ans (pas de travail max des doigts, pas de test, pas de lest)</span>
+        </label>
+        <label className="field">
+          <span>Prise sur le Penta (rappelée à chaque séance doigts)</span>
+          <input value={profile.pentaGrip ?? ''} placeholder="ex. réglette 20 mm, trou du milieu" onChange={(e) => set('pentaGrip', e.target.value || undefined)} />
+        </label>
       </div>
 
       <div className="card">

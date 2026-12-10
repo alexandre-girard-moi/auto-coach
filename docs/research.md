@@ -36,6 +36,8 @@ Items marked **[consensus]** are coaching consensus, not backed by a specific tr
 - How the app applies it: the cycle counts active weeks (10 days or more without a strength session reset it, the break was the deload). Planned deload in week 5, pushed to week 6 when pull-up and finger loads are still rising and nothing was declared too hard in 14 days. At least 21 days between two deloads. Other triggers: the last 2 pull-up sessions > 5 % below the best of the last 8 weeks (bodyweight of the day when weighed), "too hard" on the last 2 max finger sessions, fingers rated 4/5 or more after 2 climbs in 14 days.
 - During a deload: max hangs only (no test, no repeaters), 3 sets at −10 %; no pre-climb block; climbing is volume; light no-hang one set less.
 - Weighted pull-ups: the load drops 10 % after 3 stalled sessions at the same load (not 2).
+- Pull-up level is a safeguard (strict pull-ups from the profile, raised by strict sets done + 3): below 6, negatives 5 s (4 × 3) or band-assisted pull-ups; 6 to 10, bodyweight 4 × (max − 3); above 10, added load; archer and explosive pull-ups from 12.
+- Under 18: no maximal finger work, no finger test, no added load (growth plates, prudent choice).
 - Finger loads are bodyweight − scale reading: the session starts with a weigh-in (a 1.5 kg error is ~4 %, more than the +3 % step). The first test comes at the 3rd finger session, after 2 sessions of max hangs to learn the device; the Penta grip is stored and recalled.
 - Relative strength (load / bodyweight) is the variable linked to climbing level (Baláš 2012, Giles 2006): Stats shows fingers and pull-up 1RM as % of bodyweight.
 

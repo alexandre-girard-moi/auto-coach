@@ -3,7 +3,8 @@ import type { ActivitySession, Focus, Recommendation, RecoveryState, StructureId
 import { dayKey, DAY, hoursBetween, type EngineInput } from './context'
 import { chooseClimbType } from './climbing'
 import { FOCUS_LABEL, generatePlan, generatePreClimb } from './generator'
-import { fingerMaxBlocker } from './fingers'
+import { fingerMaxBlocker, fingerMaxSessions } from './fingers'
+import { effectiveMaxPullups } from './progression'
 import { sessionLoad } from './load'
 import { computeRecovery, recoveryMap } from './recovery'
 
@@ -214,6 +215,7 @@ export function recommend(rawInput: EngineInput, forcedFocus?: Focus, opts: Reco
     if (sys.status !== 'available') blocked = 'il faut être bien reposé pour la puissance'
     if (climbedToday || trainedToday) blocked = 'déjà une séance exigeante aujourd’hui'
     if (climbPlannedTomorrow) blocked = 'tu grimpes demain'
+    if (effectiveMaxPullups(input) < 12) blocked = 'moins de 12 tractions strictes : la force de base d’abord'
     push('power', s, r, blocked)
   }
 
@@ -289,7 +291,7 @@ export function recommend(rawInput: EngineInput, forcedFocus?: Focus, opts: Reco
   // A "rest by default" day (weekly goal reached, no real fatigue) is a good slot for
   // short light finger work, which can be added on top of the rest of the training.
   const light = c.find((x) => x.focus === 'lightFingers')
-  if (!forcedFocus && best.focus === 'rest' && !exhausted && !trainedToday && !climbedToday && light && !light.blocked) {
+  if (!forcedFocus && best.focus === 'rest' && !exhausted && !trainedToday && !climbedToday && light && !light.blocked && generatePlan('lightFingers', input, recovery).plan) {
     best = {
       ...light,
       reasons: [
@@ -343,6 +345,22 @@ export function recommend(rawInput: EngineInput, forcedFocus?: Focus, opts: Reco
     climb,
     alternatives,
     recovery,
+  }
+}
+
+/** Calendar-week progress (Monday to now) against the weekly targets, for the Today gauge. */
+export function weekProgress(input: EngineInput) {
+  const d = new Date(input.now)
+  const start = new Date(d.getFullYear(), d.getMonth(), d.getDate() - ((d.getDay() + 6) % 7))
+  const inWeek = (s: ActivitySession) => !s.planned && new Date(s.date) >= start && new Date(s.date) <= input.now
+  const climb = input.sessions.filter((s) => inWeek(s) && s.type === 'climbing').length
+  const prep = input.sessions.filter((s) => inWeek(s) && isPrep(s) && TRAINING_FOCUS.includes(s.focus as Focus)).length
+  const fingers = fingerMaxSessions(input).filter(inWeek).length
+  return {
+    prep: { done: prep, target: trainingTarget(input, climb) },
+    climb: { done: climb, target: input.profile.weeklyClimbing },
+    // The finger strength studies used 2 sessions a week (Devise 2022, Hermans 2022).
+    fingers: { done: fingers, target: input.profile.under18 || !input.profile.equipment.includes('penta') ? 0 : 2 },
   }
 }
 

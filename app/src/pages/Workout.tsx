@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { db, getProfile, saveProfile, saveSessionWithSets } from '../db/db'
 import { HowToCard } from '../components/HowToCard'
@@ -13,6 +13,8 @@ import { beep, keepAwake, onVisible, speak, unlockAudio, vibrate } from '../lib/
 import { planSeconds, READY_SEC } from '../engine/generator'
 import { describeStep, fmtClock, fmtKg, fmtWeight } from '../lib/format'
 import { useLiveQuery } from 'dexie-react-hooks'
+import { useEngineInput } from '../hooks/useEngine'
+import { bestFingerLoad, pullE1RM, sessionGains } from '../engine/gains'
 
 type TimedPhase = { phase: 'ready' | 'hang' | 'between'; rep: number; endAt: number }
 
@@ -152,6 +154,15 @@ function Player({
   const step = effectiveStep(aw, aw.idx)
   // Bodyweight of the day when weighed, else the profile's.
   const bw = aw.bodyweightKg ?? profile.bodyweightKg
+  // Records announced when they happen (best before this session).
+  const engineInput = useEngineInput()
+  const bestPull = useMemo(() => (engineInput ? Math.max(-Infinity, ...engineInput.sets.filter((s) => s.exerciseId === 'weighted-pullup' && !s.skipped).map((s) => pullE1RM(bw, [s]))) : -Infinity), [engineInput, bw])
+  const recordSaid = useRef(new Set<string>())
+  const sayRecord = useCallback((key: string, text: string) => {
+    if (recordSaid.current.has(key)) return
+    recordSaid.current.add(key)
+    if (profile.voice) speak(text, { priority: true })
+  }, [profile.voice])
   const [now, setNow] = useState(Date.now())
   const [restEnd, setRestEnd] = useState<number | null>(null)
   const [timed, setTimed] = useState<TimedPhase | null>(null)
@@ -441,6 +452,12 @@ function Player({
       }
       return { ...w, logs }
     })
+    const l = aw.logs[scaleIdx]
+    if (ok && l && engineInput) {
+      const load = Math.round((bw - kg) * 10) / 10
+      const best = bestFingerLoad(engineInput, l.exerciseId, l.variant)
+      if (best > 0 && load > best) sayRecord(`f|${l.exerciseId}|${l.variant ?? ''}`, `Record doigts : ${String(load).replace('.', ',')} kilos`)
+    }
   }
   // Prefilled reading: previous set of this grip in the session, else the target reading,
   // else the last stored reading. Nothing is recorded until the user confirms or adjusts it.
@@ -668,7 +685,17 @@ function Player({
               {fillerEnd != null && (
                 <div className="big-timer" style={{ fontSize: '3rem' }}>{fmtClock(pausedLeft ?? (fillerEnd - now) / 1000)}</div>
               )}
-              <button className="btn-primary btn-big" onClick={() => { bip(880); setFillerEnd(null); advance(workLog()) }}>
+              <button
+                className="btn-primary btn-big"
+                onClick={() => {
+                  bip(880)
+                  setFillerEnd(null)
+                  if (step.exerciseId === 'weighted-pullup' && !step.filler && bestPull > -Infinity && pullE1RM(bw, [{ loadKg: step.loadKg, reps, rir: pendingRir ?? 1 }]) > bestPull) {
+                    sayRecord('pull', 'Record de force en traction !')
+                  }
+                  advance(workLog())
+                }}
+              >
                 {fillerEnd != null ? 'Fait ✓' : 'Série faite ✓'}
               </button>
             </>
@@ -711,6 +738,15 @@ function Summary({ aw, profile, onSaved, onBack }: { aw: ActiveWorkout; profile:
     return -1
   })()
   const [lastRir, setLastRir] = useState<number | null>(null)
+  const finalLogs = () =>
+    aw.logs.map((l, i) => {
+      const v = testScale[i] != null && testScale[i] !== '' ? Number(testScale[i].replace(',', '.')) : NaN
+      const withScale = Number.isNaN(v) ? l : { ...l, assistKg: v, loadKg: Math.round((bw - v) * 10) / 10 }
+      return i === lastRirIdx && lastRir != null ? { ...withScale, rir: lastRir } : withScale
+    })
+  // "Today's gains", from the data entered in this session only.
+  const input = useEngineInput()
+  const gains = input ? sessionGains({ ...input, now: new Date() }, finalLogs(), bw) : []
 
   const save = async () => {
     await saveSessionWithSets(
@@ -729,12 +765,7 @@ function Summary({ aw, profile, onSaved, onBack }: { aw: ActiveWorkout; profile:
         deload: aw.plan.deload || undefined,
       },
       // warm-up sets (setNumber 0) are not stored: they would distort progression
-      aw.logs
-        .map((l, i) => {
-          const v = testScale[i] != null && testScale[i] !== '' ? Number(testScale[i].replace(',', '.')) : NaN
-          const withScale = Number.isNaN(v) ? l : { ...l, assistKg: v, loadKg: Math.round((bw - v) * 10) / 10 }
-          return i === lastRirIdx && lastRir != null ? { ...withScale, rir: lastRir } : withScale
-        })
+      finalLogs()
         .filter((l) => l.setNumber > 0)
         .map((l) => ({ ...l, feel: feels[l.exerciseId] ?? 'ok' })),
     )
@@ -756,6 +787,12 @@ function Summary({ aw, profile, onSaved, onBack }: { aw: ActiveWorkout; profile:
     <div className="stack">
       <h1>Bilan de séance</h1>
       <p className="muted">{aw.plan.title} · {doneSets} séries réalisées{unfinished ? ' (séance terminée avant la fin)' : ''}</p>
+      {gains.length > 0 && (
+        <div className="card accent">
+          <div className="muted small">Gains du jour</div>
+          {gains.map((g, i) => <div key={i}><b>{g}</b></div>)}
+        </div>
+      )}
       {unfinished && <button onClick={onBack}>← Revenir à la séance</button>}
       {lastRirIdx >= 0 && (
         <div className="card">

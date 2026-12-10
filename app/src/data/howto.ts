@@ -32,6 +32,19 @@ export const HOWTO: Record<string, HowTo> = {
     mistakes: ['Plier les coudes (ce n’est pas une traction)', 'Aller trop vite'],
     video: 'scapular pull up tutorial',
   },
+  'pullup-base': {
+    setup: 'Barre de traction, prise en pronation largeur d’épaules. Version élastique : boucle l’élastique sur la barre et pose un pied ou un genou dedans.',
+    steps: [
+      'Négatives : monte en haut (saut ou chaise), menton au-dessus de la barre, puis descends en 5 s jusqu’aux bras tendus.',
+      'Élastique ou strictes : départ bras tendus, épaules engagées, tire jusqu’au menton au-dessus de la barre.',
+      'Redescends en contrôle, sans te laisser tomber.',
+      'Arrête la série quand la technique se dégrade : jamais d’échec.',
+    ],
+    mistakes: ['Se laisser tomber en négative', 'Donner un coup de jambes', 'Demi-amplitude'],
+    easier: 'Trop dur : « Trop dur » à la fin, l’app repasse à la version plus facile.',
+    harder: 'Toutes les séries au maximum de reps : l’app passe à la version suivante, puis au lest.',
+    video: 'pull up progression negatives band assisted',
+  },
   'weighted-pullup': {
     setup: 'Sac à dos lesté bien serré sur le dos (ou ceinture). Prise en pronation (paumes vers l’avant), largeur d’épaules.',
     steps: [

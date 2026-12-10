@@ -386,6 +386,34 @@ export function openProjects(input: EngineInput): Project[] {
     .map(({ sent: _s, ...p }) => p)
 }
 
+export interface LevelStat {
+  tried: number
+  flashes: number
+  sends: number
+  /** Attempts spent on the boulders that were sent. */
+  attemptsOnSends: number
+}
+
+/** Boulders per level between fromDays and toDays ago (guided sessions on the profile scale). */
+export function levelStats(input: EngineInput, fromDays: number, toDays: number): Record<string, LevelStat> {
+  const scale = scaleById(input.profile.gradeScale)
+  const out: Record<string, LevelStat> = {}
+  for (const s of realisedClimbs(input)) {
+    const h = hoursBetween(s.date, input.now)
+    if (h < toDays * 24 || h >= fromDays * 24 || (s.climbing?.scale ?? scale.id) !== scale.id) continue
+    for (const b of s.climbing?.blocs ?? []) {
+      const st = (out[b.level] ??= { tried: 0, flashes: 0, sends: 0, attemptsOnSends: 0 })
+      st.tried++
+      if (b.sent) {
+        st.sends++
+        st.attemptsOnSends += b.attempts
+        if (b.attempts === 1) st.flashes++
+      }
+    }
+  }
+  return out
+}
+
 /** Summary numbers of a guided session. */
 export function summarizeBlocs(blocs: BoulderLog[], scaleId: string) {
   const scale = scaleById(scaleId)

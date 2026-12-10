@@ -6,7 +6,7 @@ import { STRUCTURES, STATUS_LABEL, STRUCTURE_SHORT } from '../domain/structures'
 import type { Focus, RecoveryState } from '../domain/types'
 import { dayKey } from '../engine/context'
 import { FOCUS_LABEL } from '../engine/generator'
-import { recommend, withClimbDays } from '../engine/recommend'
+import { focusAvailability, recommend, weekProgress, withClimbDays } from '../engine/recommend'
 import { useEngineInput } from '../hooks/useEngine'
 import { loadActive, startWorkout } from '../lib/activeWorkout'
 import { loadClimb } from '../lib/activeClimb'
@@ -53,6 +53,8 @@ export default function Today() {
   }
 
   const rec = useMemo(() => (input ? recommend({ ...input, now: new Date() }, forced, { noClimbToday: noClimb === dayKey(new Date()) }) : undefined), [input, forced, tick, noClimb])
+  // Greyed choices in "another session" (reason in the tooltip).
+  const avail = useMemo(() => (input ? focusAvailability({ ...input, now: new Date() }) : undefined), [input, tick])
   const active = loadActive()
   const activeClimb = loadClimb()
 
@@ -148,7 +150,13 @@ export default function Today() {
         <PainCheck key={p.structure} state={p} />
       ))}
 
-      <RecoveryGrid states={rec.recovery} />
+      {!input.profile.disclaimerAcceptedAt && (
+        <div className="card">
+          <b>Ceci n’est pas un avis médical.</b>
+          <p className="small">Les séances suivent des règles d’entraînement et des études publiées. En cas de douleur, de blessure ou de doute sur ta santé, demande l’avis d’un médecin ou d’un kiné.</p>
+          <button onClick={() => void saveProfile({ ...input.profile, disclaimerAcceptedAt: new Date().toISOString() })}>J’ai compris</button>
+        </div>
+      )}
 
       <div className="card accent">
         <div className="row spread">
@@ -156,18 +164,39 @@ export default function Today() {
           {noClimb === dayKey(new Date()) && !forced && (
             <button className="chip" onClick={() => setNoClimbToday(false)}>↺ Je peux grimper finalement</button>
           )}
-          {rec.plan && <span className="muted small">~{rec.plan.estimatedMin} min</span>}
         </div>
-        <h2 style={{ fontSize: '1.4rem', margin: '8px 0 4px' }}>{rec.title}</h2>
+        <h2 style={{ fontSize: '1.4rem', margin: '8px 0 4px' }}>
+          Aujourd’hui : {rec.focus === 'climbing' && rec.climb ? PLAN_LABEL[rec.climb.type] : rec.title}
+          {rec.plan ? `, ${rec.plan.estimatedMin} min` : ''}
+        </h2>
         {rec.warnings.map((w, i) => (
           <div key={i} className="warn" style={{ marginTop: 8 }}>{w}</div>
         ))}
-        <ul className="reasons">
-          {rec.explanation.map((e, i) => (
-            <li key={i}>{e}</li>
-          ))}
-        </ul>
-
+        {rec.explanation[0] && <p className="small" style={{ margin: '6px 0' }}>{rec.explanation[0]}</p>}
+        {rec.focus === 'climbing' && rec.climb?.reasons[0] && <p className="small" style={{ margin: '6px 0' }}>{rec.climb.reasons[0]}</p>}
+        {rec.plan && (
+          <button className="btn btn-primary btn-big" style={{ marginTop: 8 }} onClick={begin}>
+            Commencer ({workCount} séries, ~{rec.plan.estimatedMin} min)
+          </button>
+        )}
+        {rec.focus === 'climbing' && rec.climb && (
+          <>
+            <Link className="btn btn-primary btn-big" style={{ marginTop: 8 }} to="/climb">
+              {activeClimb ? 'Reprendre la séance de bloc' : 'Commencer la séance guidée'}
+            </Link>
+            <div className="row" style={{ marginTop: 6 }}>
+              <button className="grow" onClick={() => setNoClimbToday(true)}>Pas de salle aujourd’hui</button>
+              <Link className="btn btn-ghost grow" to="/log/climb">Enregistrer sans guidage</Link>
+            </div>
+          </>
+        )}
+        <details style={{ marginTop: 10 }}>
+          <summary className="small muted">Détails</summary>
+          <ul className="reasons">
+            {(rec.focus === 'climbing' && rec.climb ? [...rec.climb.reasons.slice(1), ...rec.explanation.slice(1)] : rec.explanation.slice(1)).map((e, i) => (
+              <li key={i}>{e}</li>
+            ))}
+          </ul>
         {rec.plan && (
           <>
             <h3>Au programme</h3>
@@ -188,26 +217,9 @@ export default function Today() {
                   </li>
                 ))}
             </ul>
-            <button className="btn btn-primary btn-big" style={{ marginTop: 12 }} onClick={begin}>
-              Commencer ({workCount} séries, ~{rec.plan.estimatedMin} min)
-            </button>
           </>
         )}
-        {rec.focus === 'climbing' && rec.climb && (
-          <>
-            <div className="info" style={{ marginTop: 10 }}>
-              <b>Type de séance : {PLAN_LABEL[rec.climb.type]}</b>
-              {rec.climb.reasons.map((r, i) => <p key={i} className="small">{r}</p>)}
-            </div>
-            <Link className="btn btn-primary btn-big" style={{ marginTop: 12 }} to="/climb">
-              {activeClimb ? 'Reprendre la séance de bloc' : 'Commencer la séance guidée'}
-            </Link>
-            <div className="row" style={{ marginTop: 6 }}>
-              <button className="grow" onClick={() => setNoClimbToday(true)}>Pas de salle aujourd’hui</button>
-              <Link className="btn btn-ghost grow" to="/log/climb">Enregistrer sans guidage</Link>
-            </div>
-          </>
-        )}
+        </details>
         {rec.option && (
           <div className="info" style={{ marginTop: 12 }}>
             <b>Option : {rec.option.title} (~{rec.option.estimatedMin} min)</b>
@@ -222,6 +234,15 @@ export default function Today() {
         )}
         {rec.focus === 'rest' &&<p className="muted">Rien à faire : profite. Ton corps progresse pendant le repos.</p>}
       </div>
+
+      <WeekGauge progress={weekProgress({ ...input, now: new Date() })} />
+
+      {input.sessions.some((s) => !s.planned) && (
+        <details className="card">
+          <summary><b>État de récupération</b></summary>
+          <RecoveryGrid states={rec.recovery} />
+        </details>
+      )}
 
       <div className="card">
         <h3 style={{ marginTop: 0 }}>Grimpe prévue</h3>
@@ -243,7 +264,7 @@ export default function Today() {
             <button className="chip" onClick={() => setForced(undefined)}>↺ Recommandation</button>
           )}
           {PICKABLE.map((f) => (
-            <button key={f} className={`chip ${forced === f ? 'on' : ''}`} onClick={() => setForced(f)}>
+            <button key={f} className={`chip ${forced === f ? 'on' : ''}`} style={avail?.[f] ? { opacity: 0.5 } : undefined} title={avail?.[f]} onClick={() => setForced(f)}>
               {FOCUS_LABEL[f]}
             </button>
           ))}
@@ -265,11 +286,29 @@ export default function Today() {
   )
 }
 
+/** "Prépa ●●○ · Grimpe ●○ · Doigts ●○" for the calendar week. */
+function WeekGauge({ progress }: { progress: ReturnType<typeof weekProgress> }) {
+  const dots = ({ done, target }: { done: number; target: number }) => '●'.repeat(done) + '○'.repeat(Math.max(0, target - done))
+  const items = [
+    ['Prépa', progress.prep],
+    ['Grimpe', progress.climb],
+    ['Doigts', progress.fingers],
+  ] as const
+  return (
+    <div className="card row spread small" aria-label="Semaine en cours">
+      {items.filter(([, p]) => p.target > 0 || p.done > 0).map(([label, p]) => (
+        <span key={label}>
+          {label} <b style={{ letterSpacing: 2 }}>{dots(p)}</b>
+        </span>
+      ))}
+    </div>
+  )
+}
+
 function RecoveryGrid({ states }: { states: RecoveryState[] }) {
   const map = Object.fromEntries(states.map((s) => [s.structure, s]))
   return (
-    <div className="card">
-      <h3 style={{ marginTop: 0 }}>État de récupération</h3>
+    <div style={{ marginTop: 8 }}>
       <div className="status-grid">
         {STRUCTURES.map(({ id }) => {
           const s = map[id]

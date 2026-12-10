@@ -58,9 +58,31 @@ const mode = (vals: number[]) => {
   return [...counts.entries()].sort((a, b) => b[1] - a[1] || b[0] - a[0])[0]?.[0]
 }
 
+/** Under-18 restriction: no maximal finger work, no finger test, no added load. */
+export const MINOR_BLOCKED = ['max-nohang', 'repeater-nohang', 'finger-test', 'weighted-pullup']
+
+/**
+ * Strict pull-ups the user can do: the profile value, or more when strict sets of the base
+ * pull-up exercise show it (reps done + ~3 in reserve).
+ */
+export function effectiveMaxPullups(input: EngineInput): number {
+  const strict = exerciseHistory(input, 'pullup-base').flatMap((h) => h.sets.filter((s) => s.level === 2).map((s) => (s.reps ?? 0) + 3))
+  return Math.max(input.profile.maxPullups, ...strict)
+}
+
 export function suggest(ex: Exercise, input: EngineInput): Suggestion {
   const hist = exerciseHistory(input, ex.id)
   const pain = hasPain(input, ex)
+  if (ex.id === 'pullup-base' && !hist.length) {
+    // Below 6 pull-ups: negatives (or band-assisted with a band), 6-10: bodyweight 4 x (max - 3).
+    const m = input.profile.maxPullups
+    const level = m >= 6 ? 2 : input.profile.equipment.includes('band') ? 1 : 0
+    return {
+      target: level === 2 ? clamp(m - 3, ex.targetMin, ex.targetMax) : level === 1 ? 5 : 3,
+      level,
+      note: 'Moins de 10 tractions : on construit d’abord la base, le lest viendra ensuite.',
+    }
+  }
   if (ex.id === 'weighted-pullup') return suggestWeightedPullup(ex, input, hist, pain)
   if (ex.id === 'max-nohang') return suggestMaxNohang(ex, input, hist, pain)
   if (ex.id === 'finger-test') return suggestFingerTest(ex, input)

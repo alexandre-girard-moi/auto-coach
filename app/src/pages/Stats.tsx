@@ -2,7 +2,7 @@ import { useMemo } from 'react'
 import { Bar, BarChart, CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { sessionLoad } from '../engine/load'
 import { levelIndex, scaleById } from '../data/grades'
-import { effectiveLevel } from '../engine/climbing'
+import { effectiveLevel, levelStats } from '../engine/climbing'
 import { estimateAdded1RM, exerciseHistory, fingerReference, MAXHANG_PCT } from '../engine/progression'
 import { useEngineInput } from '../hooks/useEngine'
 import { KIND_COLOR, KIND_LABEL, sessionKind, type Kind } from '../lib/format'
@@ -103,11 +103,26 @@ export default function Stats() {
     const relative = { fingers: ref != null ? pct(ref / bw) : undefined, pull: lastPull, rows: relativeRows }
     const climbLevels = scale.levels.filter((l) => sentLevels.has(l.id))
     const level = effectiveLevel({ ...input, now })
+    // Flash rate and attempts per send on the current level and the one above, 4 rolling weeks,
+    // compared with the 4 weeks before.
+    const recent = levelStats({ ...input, now }, 28, 0)
+    const before = levelStats({ ...input, now }, 56, 28)
+    const li = levelIndex(scale, level.id)
+    const plural = (l: { label: string }) => (scale.id === 'font' ? l.label : `${l.label}s`)
+    const flashLines = [scale.levels[li], scale.levels[li + 1]].filter(Boolean).flatMap((l) => {
+      const r = recent[l.id]
+      if (!r?.tried) return []
+      const pct = Math.round((r.flashes / r.tried) * 100)
+      const b = before[l.id]
+      const diff = b && b.tried >= 3 ? pct - Math.round((b.flashes / b.tried) * 100) : undefined
+      const per = r.sends ? ` · ${String(Math.round((r.attemptsOnSends / r.sends) * 10) / 10).replace('.', ',')} essais par réussite` : ''
+      return [`${plural(l)} : ${r.tried} tentés, ${pct} % flash${diff != null ? ` (${diff >= 0 ? '+' : ''}${diff} pts en 8 semaines)` : ''}${per}`]
+    })
     const total = input.sessions.filter((s) => !s.planned).length
     const last4 = weeks.slice(-4)
     const avgPerWeek = last4.reduce((t, w) => t + KINDS.reduce((a, k) => a + (w[k] as number), 0), 0) / 4
     const activeWeeks = weeks.filter((w) => KINDS.some((k) => (w[k] as number) > 0)).length
-    return { relative, climbLevels, level, hardest: hardestIdx >= 0 ? scale.levels[hardestIdx] : undefined, weeks, pull, nohangRows: [...nohangByDate.values()], nohangVariants, total, avgPerWeek, activeWeeks }
+    return { flashLines, relative, climbLevels, level, hardest: hardestIdx >= 0 ? scale.levels[hardestIdx] : undefined, weeks, pull, nohangRows: [...nohangByDate.values()], nohangVariants, total, avgPerWeek, activeWeeks }
   }, [input])
 
   if (!data) return <p className="muted">Chargement…</p>
@@ -146,6 +161,12 @@ export default function Stats() {
           </div>
         )}
         <p className="muted small">Blocs réussis par semaine et par couleur.</p>
+        {data.flashLines.length > 0 && (
+          <div className="small" style={{ marginTop: 6 }}>
+            <div className="muted">4 dernières semaines</div>
+            {data.flashLines.map((l, i) => <div key={i}>{l}</div>)}
+          </div>
+        )}
       </div>
 
       <div className="card">

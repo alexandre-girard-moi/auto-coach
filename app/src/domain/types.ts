@@ -274,6 +274,10 @@ export interface UserProfile {
   sounds: boolean
   /** Grip used on the Penta for finger tests and max hangs (same hold every time). */
   pentaGrip?: string
+  /** Under 18: no maximal finger work, no finger test, no added load. */
+  under18?: boolean
+  /** "Not medical advice" notice accepted (date). */
+  disclaimerAcceptedAt?: string
 }
 
 export interface RecoveryState {

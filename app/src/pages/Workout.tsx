@@ -238,7 +238,7 @@ function Player({
       say(
         step.sec <= 20 && n
           ? `Ensuite : ${n.speech}`
-          : `Repos ${Math.round(step.sec / 60) >= 1 ? `${Math.round((step.sec / 60) * 2) / 2} minute${step.sec >= 120 ? 's' : ''}` : `${step.sec} secondes`}.${isFiller && n ? ` Pendant ce temps : ${n.title}.` : ''}`,
+          : `Repos ${Math.round(step.sec / 60) >= 1 ? `${Math.round((step.sec / 60) * 2) / 2} minute${step.sec >= 120 ? 's' : ''}` : `${step.sec} secondes`}.${isFiller && n ? ` Pendant ce temps : ${n.title}.` : ''}${!isFiller && n && nStep?.kind === 'work' && nStep.loadKg != null ? ` Ensuite : ${n.speech}.` : ''}`,
       )
     } else {
       setRestEnd(null)

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
-import { db, deleteSession, saveSessionWithSets } from '../db/db'
+import { db, deleteSession, getProfile, saveSessionWithSets } from '../db/db'
 import { EXERCISE_BY_ID } from '../data/exercises'
 import type { ActivitySession, ExerciseSet, Feel } from '../domain/types'
 import { ChipPicker, PainPicker, range } from '../components/Form'
@@ -13,17 +13,24 @@ export default function SessionEdit() {
   const nav = useNavigate()
   const [s, setS] = useState<ActivitySession | null>(null)
   const [sets, setSets] = useState<ExerciseSet[]>([])
+  const [profileBw, setProfileBw] = useState(70)
 
   useEffect(() => {
     void (async () => {
       const sess = await db.sessions.get(Number(id))
       setS(sess ?? null)
+      setProfileBw((await getProfile()).bodyweightKg)
       setSets(await db.sets.where('sessionId').equals(Number(id)).sortBy('id'))
     })()
   }, [id])
 
   if (!s) return <p className="muted">Séance introuvable.</p>
 
+  const bw = s.bodyweightKg ?? profileBw
+  // Finger hangs on the scale: the reading is what was entered; the load is derived from it.
+  const onScale = (x: ExerciseSet) => !!EXERCISE_BY_ID[x.exerciseId]?.loadable && EXERCISE_BY_ID[x.exerciseId]?.mode === 'time' && x.exerciseId !== 'weighted-pullup'
+  const setReading = (i: number, v: number | undefined) =>
+    upd(i, { assistKg: v, loadKg: v == null || Number.isNaN(v) ? undefined : Math.round((bw - v) * 10) / 10 })
   const upd = (i: number, patch: Partial<ExerciseSet>) => setSets((xs) => xs.map((x, j) => (j === i ? { ...x, ...patch } : x)))
 
   const save = async () => {
@@ -71,10 +78,16 @@ export default function SessionEdit() {
         </div>
       )}
       {sets.length > 0 && (
+        <p className="muted small">
+          Seules les séries de travail sont enregistrées : les paliers d’échauffement (no-hang à 40, 60, 75, 85 %) n’y figurent pas, ils ne comptent pas pour la progression.
+          {sets.some(onScale) && ' Doigts : saisis la lecture de la balance (poids du jour ' + String(bw).replace('.', ',') + ' kg). Lecture devinée ? Vide la case : la série compte sans charge mesurée et la progression ne se base pas dessus.'}
+        </p>
+      )}
+      {sets.length > 0 && (
         <div className="card" style={{ overflowX: 'auto' }}>
           <table>
             <thead>
-              <tr><th>Exercice</th><th>Reps</th><th>Durée</th><th>Charge</th><th>RIR</th><th /></tr>
+              <tr><th>Exercice</th><th>Reps</th><th>Durée</th><th>Charge / balance</th><th>RIR</th><th /></tr>
             </thead>
             <tbody>
               {sets.map((x, i) => (
@@ -82,7 +95,16 @@ export default function SessionEdit() {
                   <td className="small">{EXERCISE_BY_ID[x.exerciseId]?.name ?? x.exerciseId}{x.variant ? ` (${x.variant})` : ''}</td>
                   <td><input inputMode="numeric" value={x.reps ?? ''} onChange={(e) => upd(i, { reps: num(e.target.value) })} /></td>
                   <td><input inputMode="numeric" value={x.durationSec ?? ''} onChange={(e) => upd(i, { durationSec: num(e.target.value) })} /></td>
-                  <td><input inputMode="decimal" value={x.loadKg ?? ''} onChange={(e) => upd(i, { loadKg: num(e.target.value) })} /></td>
+                  <td>
+                    {onScale(x) ? (
+                      <>
+                        <input inputMode="decimal" placeholder="balance" value={x.assistKg ?? ''} onChange={(e) => setReading(i, num(e.target.value))} />
+                        <div className="muted small">{x.loadKg != null ? `charge ${String(x.loadKg).replace('.', ',')} kg` : 'non mesurée'}</div>
+                      </>
+                    ) : (
+                      <input inputMode="decimal" value={x.loadKg ?? ''} onChange={(e) => upd(i, { loadKg: num(e.target.value) })} />
+                    )}
+                  </td>
                   <td><input inputMode="numeric" value={x.rir ?? ''} onChange={(e) => upd(i, { rir: num(e.target.value) })} /></td>
                   <td><button className="btn-ghost" onClick={() => setSets((xs) => xs.filter((_, j) => j !== i))}>✕</button></td>
                 </tr>

@@ -1,3 +1,4 @@
+import { fmtPlates, plateCombo } from '../engine/plates'
 import type { ActivitySession, Focus, WorkoutStep } from '../domain/types'
 import { EXERCISE_BY_ID } from '../data/exercises'
 
@@ -59,7 +60,7 @@ export function sessionTitle(s: ActivitySession) {
 }
 
 /** Spoken / displayed description of a work step. */
-export function describeStep(step: WorkoutStep, bodyweight: number): { title: string; target: string; speech: string } {
+export function describeStep(step: WorkoutStep, bodyweight: number, plates?: number[]): { title: string; target: string; speech: string } {
   if (step.kind === 'rest') return { title: 'Repos', target: fmtClock(step.sec), speech: `Repos. Ensuite : ${step.nextLabel}` }
   const ex = EXERCISE_BY_ID[step.exerciseId]
   const name = ex?.name ?? step.exerciseId
@@ -74,6 +75,11 @@ export function describeStep(step: WorkoutStep, bodyweight: number): { title: st
   if (step.loadKg != null && step.exerciseId === 'weighted-pullup') {
     target += ` · ${fmtKg(step.loadKg)}`
     speech += `, plus ${String(step.loadKg).replace('.', ',')} kilos`
+    const combo = plateCombo(step.loadKg, plates)
+    if (combo && combo.length) {
+      target += ` (${fmtPlates(combo)})`
+      speech += combo.length > 1 ? ` : ${combo.map((p) => String(p).replace('.', ',')).join(' plus ')}` : ''
+    }
   } else if (step.loadKg != null) {
     const scale = Math.round((bodyweight - step.loadKg) * 10) / 10
     target += ` · charge ${step.loadKg} kg (balance ≈ ${scale} kg)`

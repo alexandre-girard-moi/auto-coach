@@ -232,7 +232,7 @@ function Player({
       const upcoming = ni >= 0 ? aw.plan.steps[ni] : null
       setShowHow(false)
       setRestHow(upcoming?.kind === 'work' && isNew(upcoming.exerciseId, upcoming.setNumber))
-      const n = ni >= 0 ? describeStep(effectiveStep(aw, ni), bw) : null
+      const n = ni >= 0 ? describeStep(effectiveStep(aw, ni), bw, profile.plates) : null
       const nStep = ni >= 0 ? aw.plan.steps[ni] : null
       const isFiller = nStep?.kind === 'work' && nStep.filler
       say(
@@ -250,7 +250,7 @@ function Player({
       setReps(step.target)
       setAssist('')
       setPendingRir(null)
-      const d = describeStep(step, bw)
+      const d = describeStep(step, bw, profile.plates)
       const cues = fresh ? EXERCISE_BY_ID[step.exerciseId]?.cues.slice(0, 2) ?? [] : []
       say([fresh ? 'Nouvel exercice : ' + d.speech : d.speech, ...cues].join('. '))
       const ready = fresh ? READY_NEW_SEC : READY_SEC
@@ -282,9 +282,9 @@ function Player({
     if (step.kind === 'rest') {
       const left = Math.max(0, Math.round(((restEnd ?? Date.now()) - Date.now()) / 1000))
       const ni = nextWork(aw, aw.idx + 1)
-      say(`Repos, encore ${left} secondes.${ni >= 0 ? ` Ensuite : ${describeStep(effectiveStep(aw, ni), bw).title}.` : ''}`, true)
+      say(`Repos, encore ${left} secondes.${ni >= 0 ? ` Ensuite : ${describeStep(effectiveStep(aw, ni), bw, profile.plates).title}.` : ''}`, true)
     } else {
-      say(describeStep(step, bw).speech, true)
+      say(describeStep(step, bw, profile.plates).speech, true)
     }
   }
   useEffect(
@@ -344,7 +344,7 @@ function Player({
     if (cued.current.idx !== aw.idx) cued.current = { idx: aw.idx }
     if (left <= 10 && left > 3 && !cued.current.ten && step.sec > 25 && ni >= 0) {
       cued.current.ten = true
-      say(`Dans 10 secondes : ${describeStep(effectiveStep(aw, ni), bw).speech}`)
+      say(`Dans 10 secondes : ${describeStep(effectiveStep(aw, ni), bw, profile.plates).speech}`)
     }
     if (left <= 3 && left > 0 && Math.abs(left - Math.round(left)) < 0.11) bip(660, 120)
     if (left <= 0) {
@@ -517,7 +517,7 @@ function Player({
 
   const remainingSec = planSeconds(aw.plan.steps.slice(aw.idx), EXERCISE_BY_ID)
   const ni = nextWork(aw, aw.idx + (step.kind === 'rest' ? 1 : 1))
-  const nextDesc = ni >= 0 ? describeStep(effectiveStep(aw, ni), bw) : null
+  const nextDesc = ni >= 0 ? describeStep(effectiveStep(aw, ni), bw, profile.plates) : null
   const nextIsFiller = ni >= 0 && aw.plan.steps[ni].kind === 'work' && (aw.plan.steps[ni] as { filler?: boolean }).filler
 
   // "J'ai mal": the zone is recorded, remaining steps loading it are removed.
@@ -544,7 +544,7 @@ function Player({
     })
   }
 
-  const d = step.kind === 'work' ? describeStep(step, bw) : null
+  const d = step.kind === 'work' ? describeStep(step, bw, profile.plates) : null
   const pausedLeft = paused != null ? paused / 1000 : null
 
   return (

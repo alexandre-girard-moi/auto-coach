@@ -1,3 +1,4 @@
+import { snapDown } from './plates'
 import type {
   Exercise,
   Focus,
@@ -203,7 +204,9 @@ class Builder {
     const v = ex.variants?.[(setNumber - 1) % ex.variants.length]
     let target = sug.target
     if (filler && ex.mode === 'reps' && ex.intensity !== 'light') target = Math.max(ex.targetMin - 2, Math.round(target * 0.7))
-    const load = v ? sug.loadByVariant?.[v.label] : sug.loadKg
+    let load = v ? sug.loadByVariant?.[v.label] : sug.loadKg
+    // Added weight (pull-ups): only loads the user's plates can build.
+    if (load != null && ex.id === 'weighted-pullup') load = snapDown(load, this.ctx.input.profile.plates)
     return {
       kind: 'work',
       exerciseId: ex.id,

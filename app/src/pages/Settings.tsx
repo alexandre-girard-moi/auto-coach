@@ -1,3 +1,4 @@
+import { achievableLoads, parsePlates } from '../engine/plates'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { useRef } from 'react'
 import { exportAll, getProfile, getRules, importAll, saveProfile, saveRules } from '../db/db'
@@ -120,6 +121,20 @@ export default function Settings() {
             )
           })}
         </div>
+        {profile.equipment.includes('weights') && (
+          <label className="field" style={{ marginTop: 8 }}>
+            <span>Mes disques (kg) — les charges de tractions lestées s’adaptent à ce que tu peux monter</span>
+            <input
+              key={(profile.plates ?? []).join(',')}
+              defaultValue={(profile.plates ?? []).map((p) => String(p).replace('.', ',')).join(' ')}
+              placeholder="ex. 10 5 2 2 2  ou  10, 5, 3x2"
+              onBlur={(e) => set('plates', parsePlates(e.target.value))}
+            />
+            {profile.plates?.length ? (
+              <span className="muted small">Charges possibles : {achievableLoads(profile.plates).filter((x) => x > 0).map((x) => String(x).replace('.', ',')).join(', ')} kg</span>
+            ) : null}
+          </label>
+        )}
       </div>
 
       <div className="card">

@@ -1,6 +1,7 @@
 import type { Exercise, ExerciseSet, StructureId } from '../domain/types'
 import { clamp, hoursBetween, roundTo, type EngineInput } from './context'
 import { BREAK_DAYS } from './breaks'
+import { nextAbove, snapDown } from './plates'
 import { activePain, lastResolved, repriseFor } from './pain'
 
 /** Finger max loads during a deload week (re-exported by periodization.ts). */
@@ -190,6 +191,16 @@ function suggestBodyweight(ex: Exercise, hist: SessionPerf[], pain: boolean): Su
 const PULL_ZONES: StructureId[] = ['pulling', 'elbowFlexors', 'shoulders']
 
 function suggestWeightedPullup(ex: Exercise, input: EngineInput, hist: SessionPerf[], pain: boolean): Suggestion {
+  const s = suggestWeightedPullupRaw(ex, input, hist, pain)
+  const plates = input.profile.plates
+  if (!plates?.length || s.loadKg == null) return s
+  const snapped = snapDown(s.loadKg, plates)
+  if (snapped === s.loadKg) return s
+  const note = `${s.note ? s.note + ' ' : ''}Avec tes disques : ${String(snapped).replace('.', ',')} kg.`
+  return { ...s, loadKg: snapped, note }
+}
+
+function suggestWeightedPullupRaw(ex: Exercise, input: EngineInput, hist: SessionPerf[], pain: boolean): Suggestion {
   const inc = input.rules.pullupIncrementKg
   const last = hist[0]
   if (!last) {
@@ -257,7 +268,14 @@ function suggestWeightedPullup(ex: Exercise, input: EngineInput, hist: SessionPe
     // Cap: at most +2.5 kg over the lowest load of the last 7 days.
     const recent = hist.filter((h) => hoursBetween(h.date, input.now) <= 7 * 24).map((h) => mode(h.sets.map((x) => x.loadKg ?? 0)) ?? 0)
     const room = Math.min(...recent, L) + 2.5 - L
-    const jump = Math.min(minRir >= 4 ? inc * 2 : inc, room)
+    let jump = Math.min(minRir >= 4 ? inc * 2 : inc, room)
+    // With plates, the smallest real step up may be bigger than the rounding of L + jump.
+    const plates = input.profile.plates
+    if (plates?.length && jump > 0 && snapDown(L + jump, plates) <= L) {
+      const up = nextAbove(L, plates)
+      jump = up != null && up - L <= Math.max(room, 0) ? up - L : 0
+      if (up == null) return { target: ex.targetMax, loadKg: L, note: `Tu es au maximum de tes disques (${L} kg) : vise ${ex.targetMax} reps, ou ajoute un disque.` }
+    }
     if (jump <= 0) return { target: ex.targetMin, loadKg: L, note: `Plafond de +2,5 kg par semaine atteint : on reste à ${L} kg.` }
     return {
       target: ex.targetMin,

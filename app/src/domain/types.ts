@@ -262,6 +262,8 @@ export interface UserProfile {
   weightTracking?: boolean
   maxPullups: number
   weightedPullupExperienceKg: number
+  /** Plates owned for weighted pull-ups (kg each). Loads snap to what they can build. */
+  plates?: number[]
   mainGoal: 'maxStrength' | 'power' | 'general'
   secondaryGoal: 'power' | 'maxStrength' | 'general'
   weeklyClimbing: number

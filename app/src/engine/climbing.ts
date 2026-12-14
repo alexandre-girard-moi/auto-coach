@@ -344,7 +344,8 @@ export function climbGuide(type: ClimbPlanType, input: EngineInput): ClimbGuide 
       main: [
         `Choisis 3 à 5 blocs ${targets.map(name).join(' ou ')} que tu ne réussis pas du premier coup.${nextTry}`,
         'Après chaque essai, appuie sur Raté ou Réussi : le minuteur de 3 min démarre.',
-        'Vers 5 essais sans progrès sur un bloc : change de bloc (garde-le en projet).',
+        'Vers 5 essais sans progrès sur un bloc : change de bloc (garde-le en projet). Reviens sur tes projets d’une séance à l’autre.',
+        'Bloc réussi : 1 répétition propre si tu as de la marge, pas plus (elle fixe la méthode sans user les doigts).',
         'Arrête quand tu rates des mouvements que tu passais avant : la qualité baisse.',
       ],
       cooldown: ['5 min de blocs très faciles ou de marche.', 'Étirements doux des avant-bras.'],
@@ -364,7 +365,8 @@ export function climbGuide(type: ClimbPlanType, input: EngineInput): ClimbGuide 
       why: [],
       warmup: [...warmBase, '2–3 blocs à réglettes de plus en plus petites avant d’attaquer la série (montée en charge des doigts).'],
       main: [
-        `12–15 blocs ${targets.map(name).join(' et ')}, 1 à 2 essais chacun.`,
+        `12–15 blocs ${targets.map(name).join(' et ')}, 1 à 2 essais chacun : au niveau le plus dur, seulement ceux qui passent en 1–2 essais (sinon, reste un niveau en dessous).`,
+        'Moitié blocs nouveaux, moitié blocs réussis récemment à refaire plus propre (pieds silencieux, sans pause) : répéter rend le mouvement fluide, varier aide à s’adapter (Orth 2018).',
         `Style du jour : ${style}. Va chercher des blocs que tu évites d’habitude.`,
         'Défi : refais certains blocs d’une 2e façon (autre méthode, autres pieds). Savoir varier ses méthodes est lié au niveau (van Bergen 2025).',
         'Repos court (1 min 30) : tu dois rester frais, pas finir rincé.',
@@ -387,7 +389,7 @@ export function climbGuide(type: ClimbPlanType, input: EngineInput): ClimbGuide 
     why: [],
     warmup: warmBase.slice(0, 1).concat([`5 min : blocs ${name(lv(-3))}.`]),
     main: [
-      `Blocs ${targets.map(name).join(' et ')} uniquement, effort facile.`,
+      `Blocs ${targets.map(name).join(' et ')} uniquement, effort facile. Refais surtout des blocs que tu connais : toute ton attention va au mouvement, pas à la lecture.`,
       'Pieds silencieux : pose chaque pied sans bruit.',
       'Mains qui survolent : marque 1 s au-dessus de la prise avant de la prendre.',
       'Même bloc, 2 méthodes différentes.',

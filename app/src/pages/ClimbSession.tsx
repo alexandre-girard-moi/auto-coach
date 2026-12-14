@@ -8,7 +8,8 @@ import { deloadStatus } from '../engine/periodization'
 import { dayKey } from '../engine/context'
 import { computeRecovery } from '../engine/recovery'
 import { useEngineInput } from '../hooks/useEngine'
-import { loadClimb, saveClimb, startClimb, type ActiveClimb } from '../lib/activeClimb'
+import { applyAttempt, applyNewBloc, loadClimb, saveClimb, startClimb, type ActiveClimb } from '../lib/activeClimb'
+import { askNotifPermission, drainLockEvents, onLockEvent, postLockState } from '../lib/lockscreen'
 import { loadActive, saveActive, startWorkout } from '../lib/activeWorkout'
 import { preClimbOption } from '../engine/recommend'
 import type { WorkoutPlan } from '../domain/types'
@@ -56,6 +57,7 @@ export default function ClimbSession() {
       <ClimbStart
         onStart={(t) => {
           unlockAudio()
+          askNotifPermission()
           // Speaking inside the tap unlocks speech synthesis on iOS.
           if (input.profile.voice) speak('C’est parti, commence par l’échauffement', { priority: true })
           setClimb(startClimb(t, input.profile.gradeScale, deloadStatus({ ...input, now: new Date() }).active))
@@ -110,6 +112,51 @@ function ClimbPlayer({ climb, update, profile }: { climb: ActiveClimb; update: (
   const [painMsg, setPainMsg] = useState<string | null>(null)
   // Pre-climb finger block offered at the end of the warm-up (limit sessions only).
   const [offer, setOffer] = useState<WorkoutPlan | null>(null)
+  // Lock-screen notification: shown while the page is hidden, buttons queued by the service worker.
+  const [hidden, setHidden] = useState(() => typeof document !== 'undefined' && document.visibilityState === 'hidden')
+  const lockCtx = useRef<{ restSec: number; hardPart: boolean; targets: { id: string; label: string }[] }>({ restSec: 180, hardPart: true, targets: [] })
+  const alertNext = useRef(false)
+  useEffect(() => {
+    const h = () => setHidden(document.visibilityState === 'hidden')
+    document.addEventListener('visibilitychange', h)
+    return () => document.removeEventListener('visibilitychange', h)
+  }, [])
+  useEffect(() => {
+    const drain = () =>
+      void drainLockEvents().then((evs) => {
+        if (!evs.length) return
+        const { restSec, hardPart } = lockCtx.current
+        update((c) =>
+          evs.reduce((acc, ev) => (ev.kind === 'attempt' ? applyAttempt(acc, ev.sent, ev.at, restSec, hardPart) : applyNewBloc(acc, ev.level)), c),
+        )
+      })
+    drain()
+    const offMsg = onLockEvent(drain)
+    const offVis = onVisible(drain)
+    return () => {
+      offMsg()
+      offVis()
+    }
+  }, [update])
+  useEffect(() => {
+    if (!hidden || climb.phase !== 'main') {
+      postLockState(null)
+      return
+    }
+    const cur = climb.current != null ? climb.blocs[climb.current] : undefined
+    const lvl = cur ? scale.levels.find((l) => l.id === cur.level) : undefined
+    const { restSec, hardPart, targets } = lockCtx.current
+    postLockState({
+      bloc: cur ? { levelLabel: lvl?.label ?? cur.level, label: cur.label, attempts: cur.attempts } : null,
+      restEnd: climb.restEnd,
+      restSec,
+      hardPart,
+      targets,
+      alert: alertNext.current,
+    })
+    alertNext.current = false
+  }, [hidden, climb, scale])
+  useEffect(() => () => postLockState(null), [])
 
   // Screen wake lock for the whole session, re-acquired when coming back to the app.
   useEffect(() => {
@@ -152,6 +199,7 @@ function ClimbPlayer({ climb, update, profile }: { climb: ActiveClimb; update: (
       lastBeep.current = 0
       bip(1046, 400)
       vibrate([200, 100, 200])
+      alertNext.current = true
       say(climb.current != null ? 'C’est reparti, nouvel essai' : 'Repos terminé, choisis ton prochain bloc', true)
       update((c) => ({ ...c, restEnd: null }))
     }
@@ -180,27 +228,24 @@ function ClimbPlayer({ climb, update, profile }: { climb: ActiveClimb; update: (
   const restSec = volumePart ? guide.second!.restSec : guide.restSec
   const attemptsPerBoulder = volumePart ? guide.second!.attemptsPerBoulder : guide.attemptsPerBoulder
   const targetLevels = volumePart ? guide.second!.targetLevels : guide.targetLevels
+  lockCtx.current = { restSec, hardPart, targets: targetLevels.map((l) => ({ id: l.id, label: l.label })) }
 
   const startRest = (sec: number) => {
     say(`Repos ${sec >= 120 ? `${Math.round(sec / 60)} minutes` : `${sec} secondes`}`)
     return Date.now() + sec * 1000
   }
   const newBloc = (level: string, lab?: string) => {
-    update((c) => ({ ...c, blocs: [...c.blocs, { level, label: lab?.trim() || undefined, attempts: 0, sent: false }], current: c.blocs.length }))
+    update((c) => applyNewBloc(c, level, lab))
     setLabel('')
   }
   const attempt = (sent: boolean) => {
     if (climb.current == null) return
     const flash = sent && climb.blocs[climb.current].attempts === 0
     // Volume and technique: a boulder sent first try needs no full rest, pick the next one.
-    const restEnd = flash && !hardPart ? null : startRest(restSec)
+    if (!(flash && !hardPart)) startRest(restSec)
     if (sent) say(flash && !hardPart ? 'Bravo ! Enchaîne sur le suivant' : 'Bravo !')
-    update((c) => {
-      const blocs = [...c.blocs]
-      const b = blocs[c.current!]
-      blocs[c.current!] = { ...b, attempts: b.attempts + 1, sent: b.sent || sent }
-      return { ...c, blocs, current: sent ? null : c.current, restEnd }
-    })
+    const at = Date.now()
+    update((c) => applyAttempt(c, sent, at, restSec, hardPart))
   }
 
   const top = (

@@ -9,6 +9,8 @@ export default defineConfig({
     VitePWA({
       registerType: 'autoUpdate',
       includeAssets: ['icon.svg'],
+      // Lock-screen notification of the guided climb (Raté / Réussi buttons).
+      workbox: { importScripts: ['climb-sw.js'] },
       manifest: {
         name: 'Auto Coach Bloc',
         short_name: 'Coach Bloc',

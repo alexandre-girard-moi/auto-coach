@@ -21,40 +21,73 @@ function addEvent(ev) {
   })
 }
 
+// Bumped by every new state: stops the countdown of the previous one.
+let gen = 0
+// Rest end already rung (by the countdown or by the page): never ring twice for it.
+let rungFor = null
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+
+function left(t) {
+  const sec = Math.max(0, Math.ceil((t - Date.now()) / 1000))
+  return Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0')
+}
+
 function clock(t) {
   return new Date(t).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
 }
 
 function render(s, praise) {
   const resting = s.restEnd != null && s.restEnd > Date.now()
-  const rest = resting ? `Repos jusqu’à ${clock(s.restEnd)}` : ''
+  const rest = resting ? `Repos ${left(s.restEnd)}` : ''
+  const ring = s.alertFor != null && s.alertFor !== rungFor
+  if (ring) rungFor = s.alertFor
+  if (ring && !praise) praise = 'C’est reparti !'
   let title, body, actions
   if (s.bloc) {
-    title = `${praise ? praise + ' ' : ''}${s.bloc.levelLabel}${s.bloc.label ? ' · ' + s.bloc.label : ''} · essai ${s.bloc.attempts + 1}`
-    body = resting ? rest : 'À toi ! Puis Raté ou Réussi.'
+    title = `${resting ? rest + ' · ' : praise ? praise + ' ' : ''}${s.bloc.levelLabel}${s.bloc.label ? ' · ' + s.bloc.label : ''} · essai ${s.bloc.attempts + 1}`
+    body = resting ? `${praise ? praise + ' ' : ''}Prochain essai à ${clock(s.restEnd)}.` : 'À toi ! Puis Raté ou Réussi.'
     actions = [
       { action: 'fail', title: 'Raté' },
       { action: 'send', title: 'Réussi' },
     ]
   } else {
-    title = praise || 'Prochain bloc'
-    body = (resting ? rest + '. ' : '') + 'Choisis la couleur de ton prochain bloc.'
+    title = resting ? rest : praise || 'Prochain bloc'
+    body = (resting && praise ? praise + ' ' : '') + 'Choisis la couleur de ton prochain bloc.'
     actions = s.targets.slice(0, 2).map((l) => ({ action: 'new:' + l.id, title: 'Nouveau ' + l.label.toLowerCase() }))
   }
-  const opts = { tag: TAG, body, actions, data: s, requireInteraction: true, renotify: !!s.alert, silent: !s.alert }
-  if (s.alert) opts.vibrate = [200, 100, 200]
+  const data = { ...s, alertFor: undefined }
+  const opts = { tag: TAG, body, actions, data, requireInteraction: true, renotify: ring, silent: !ring }
+  if (ring) opts.vibrate = [300, 150, 300, 150, 300]
   if (s.restEnd != null) opts.timestamp = s.restEnd
   return self.registration.showNotification(title, opts)
 }
 
+/** Shows the state, then counts the rest down every second and rings at its end. */
+async function run(s, praise) {
+  const g = ++gen
+  await render(s, praise)
+  while (s.restEnd != null && g === gen) {
+    const ms = s.restEnd - Date.now()
+    if (ms <= 0) {
+      s = { ...s, restEnd: null, alertFor: s.restEnd }
+      await render(s)
+      return
+    }
+    await sleep(Math.min(1000, ms))
+    if (g !== gen) return
+    if (s.restEnd > Date.now()) await render(s, praise)
+  }
+}
+
 async function closeAll() {
+  gen++
   const ns = await self.registration.getNotifications({ tag: TAG })
   ns.forEach((n) => n.close())
 }
 
 self.addEventListener('message', (e) => {
   if (!e.data || e.data.type !== 'climb-lock') return
-  e.waitUntil(e.data.state ? render(e.data.state) : closeAll())
+  e.waitUntil(e.data.state ? run(e.data.state) : closeAll())
 })
 
 self.addEventListener('notificationclick', (e) => {
@@ -81,7 +114,7 @@ self.addEventListener('notificationclick', (e) => {
     ev = { kind: 'attempt', sent, at }
     next = {
       ...s,
-      alert: false,
+      alertFor: undefined,
       bloc: sent ? null : { ...s.bloc, attempts: s.bloc.attempts + 1 },
       restEnd: flash && !s.hardPart ? null : at + s.restSec * 1000,
     }
@@ -90,12 +123,16 @@ self.addEventListener('notificationclick', (e) => {
     const id = e.action.slice(4)
     const lvl = s.targets.find((l) => l.id === id)
     ev = { kind: 'new', level: id, at }
-    next = { ...s, alert: false, bloc: { levelLabel: lvl ? lvl.label : id, attempts: 0 } }
+    next = { ...s, alertFor: undefined, bloc: { levelLabel: lvl ? lvl.label : id, attempts: 0 } }
   } else return
   e.waitUntil(
     addEvent(ev)
-      .then(() => render(next, praise))
-      .then(() => self.clients.matchAll({ type: 'window', includeUncontrolled: true }))
-      .then((cs) => cs.forEach((c) => c.postMessage({ type: 'climb-lock-event' }))),
+      .then(() => {
+        // The countdown keeps this event alive; the page is told first.
+        void self.clients
+          .matchAll({ type: 'window', includeUncontrolled: true })
+          .then((cs) => cs.forEach((c) => c.postMessage({ type: 'climb-lock-event' })))
+        return run(next, praise)
+      }),
   )
 })

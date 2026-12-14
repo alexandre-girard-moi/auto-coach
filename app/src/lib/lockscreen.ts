@@ -14,8 +14,8 @@ export interface LockState {
   restSec: number
   hardPart: boolean
   targets: LockLevel[]
-  /** Ring and vibrate (rest just ended). */
-  alert?: boolean
+  /** The rest that just ended (ring and vibrate once for it). */
+  alertFor?: number
 }
 
 export type LockEvent = { kind: 'attempt'; sent: boolean; at: number } | { kind: 'new'; level: string; at: number }

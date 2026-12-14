@@ -115,7 +115,7 @@ function ClimbPlayer({ climb, update, profile }: { climb: ActiveClimb; update: (
   // Lock-screen notification: shown while the page is hidden, buttons queued by the service worker.
   const [hidden, setHidden] = useState(() => typeof document !== 'undefined' && document.visibilityState === 'hidden')
   const lockCtx = useRef<{ restSec: number; hardPart: boolean; targets: { id: string; label: string }[] }>({ restSec: 180, hardPart: true, targets: [] })
-  const alertNext = useRef(false)
+  const alertNext = useRef<number | undefined>(undefined)
   useEffect(() => {
     const h = () => setHidden(document.visibilityState === 'hidden')
     document.addEventListener('visibilitychange', h)
@@ -152,9 +152,9 @@ function ClimbPlayer({ climb, update, profile }: { climb: ActiveClimb; update: (
       restSec,
       hardPart,
       targets,
-      alert: alertNext.current,
+      alertFor: alertNext.current,
     })
-    alertNext.current = false
+    alertNext.current = undefined
   }, [hidden, climb, scale])
   useEffect(() => () => postLockState(null), [])
 
@@ -199,7 +199,7 @@ function ClimbPlayer({ climb, update, profile }: { climb: ActiveClimb; update: (
       lastBeep.current = 0
       bip(1046, 400)
       vibrate([200, 100, 200])
-      alertNext.current = true
+      alertNext.current = climb.restEnd
       say(climb.current != null ? 'C’est reparti, nouvel essai' : 'Repos terminé, choisis ton prochain bloc', true)
       update((c) => ({ ...c, restEnd: null }))
     }

@@ -32,10 +32,6 @@ function left(t) {
   return Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0')
 }
 
-function clock(t) {
-  return new Date(t).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
-}
-
 function render(s, praise) {
   const resting = s.restEnd != null && s.restEnd > Date.now()
   const rest = resting ? `Repos ${left(s.restEnd)}` : ''
@@ -44,8 +40,8 @@ function render(s, praise) {
   if (ring && !praise) praise = 'C’est reparti !'
   let title, body, actions
   if (s.bloc) {
-    title = `${resting ? rest + ' · ' : praise ? praise + ' ' : ''}${s.bloc.levelLabel}${s.bloc.label ? ' · ' + s.bloc.label : ''} · essai ${s.bloc.attempts + 1}`
-    body = resting ? `${praise ? praise + ' ' : ''}Prochain essai à ${clock(s.restEnd)}.` : 'À toi ! Puis Raté ou Réussi.'
+    title = `${resting ? rest + ' · e' : praise ? praise + ' E' : 'E'}ssai ${s.bloc.attempts + 1}`
+    body = resting ? praise || '' : 'À toi ! Puis Raté ou Réussi.'
     actions = [
       { action: 'fail', title: 'Raté' },
       { action: 'send', title: 'Réussi' },

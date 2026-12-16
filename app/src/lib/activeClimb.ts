@@ -59,17 +59,14 @@ export function resumeClimbAfterHangs(): boolean {
   return true
 }
 
-/**
- * One attempt on the current boulder at time `at`. A flash in an easy session needs no rest
- * (pick the next boulder); otherwise the rest runs from the attempt time.
- */
-export function applyAttempt(c: ActiveClimb, sent: boolean, at: number, restSec: number, hardPart: boolean): ActiveClimb {
+/** One attempt on the current boulder at time `at`; the rest (`restFor`, in s) runs from then. */
+export function applyAttempt(c: ActiveClimb, sent: boolean, at: number, restFor: (level: string, flash: boolean) => number): ActiveClimb {
   if (c.current == null || !c.blocs[c.current]) return c
   const blocs = [...c.blocs]
   const b = blocs[c.current]
   const flash = sent && b.attempts === 0
   blocs[c.current] = { ...b, attempts: b.attempts + 1, sent: b.sent || sent }
-  return { ...c, blocs, current: sent ? null : c.current, restEnd: flash && !hardPart ? null : at + restSec * 1000 }
+  return { ...c, blocs, current: sent ? null : c.current, restEnd: at + restFor(b.level, flash) * 1000 }
 }
 
 export function applyNewBloc(c: ActiveClimb, level: string, label?: string): ActiveClimb {

@@ -6,13 +6,14 @@
 export interface LockLevel {
   id: string
   label: string
+  /** Rest after a failed / sent-later attempt, and after a flash, on this level (s). */
+  restSec: number
+  restFlash: number
 }
 
 export interface LockState {
-  bloc: { levelLabel: string; label?: string; attempts: number } | null
+  bloc: { levelLabel: string; label?: string; attempts: number; restSec: number; restFlash: number } | null
   restEnd: number | null
-  restSec: number
-  hardPart: boolean
   targets: LockLevel[]
   /** The rest that just ended (ring and vibrate once for it). */
   alertFor?: number

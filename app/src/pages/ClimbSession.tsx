@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { db } from '../db/db'
 import { scaleById, type GradeLevel } from '../data/grades'
 import type { ClimbPlanType, PainReport, UserProfile } from '../domain/types'
-import { chooseClimbType, climbGuide, openProjects, PLAN_LABEL, PLAN_TO_SESSION_TYPE, summarizeBlocs } from '../engine/climbing'
+import { chooseClimbType, climbGuide, restAfter, openProjects, PLAN_LABEL, PLAN_TO_SESSION_TYPE, summarizeBlocs } from '../engine/climbing'
 import { deloadStatus } from '../engine/periodization'
 import { dayKey } from '../engine/context'
 import { computeRecovery } from '../engine/recovery'
@@ -114,7 +114,7 @@ function ClimbPlayer({ climb, update, profile }: { climb: ActiveClimb; update: (
   const [offer, setOffer] = useState<WorkoutPlan | null>(null)
   // Lock-screen notification: shown while the page is hidden, buttons queued by the service worker.
   const [hidden, setHidden] = useState(() => typeof document !== 'undefined' && document.visibilityState === 'hidden')
-  const lockCtx = useRef<{ restSec: number; hardPart: boolean; targets: { id: string; label: string }[] }>({ restSec: 180, hardPart: true, targets: [] })
+  const lockCtx = useRef<{ restFor: (level: string, flash: boolean) => number; targets: { id: string; label: string }[] }>({ restFor: () => 180, targets: [] })
   const alertNext = useRef<number | undefined>(undefined)
   useEffect(() => {
     const h = () => setHidden(document.visibilityState === 'hidden')
@@ -125,9 +125,9 @@ function ClimbPlayer({ climb, update, profile }: { climb: ActiveClimb; update: (
     const drain = () =>
       void drainLockEvents().then((evs) => {
         if (!evs.length) return
-        const { restSec, hardPart } = lockCtx.current
+        const { restFor } = lockCtx.current
         update((c) =>
-          evs.reduce((acc, ev) => (ev.kind === 'attempt' ? applyAttempt(acc, ev.sent, ev.at, restSec, hardPart) : applyNewBloc(acc, ev.level)), c),
+          evs.reduce((acc, ev) => (ev.kind === 'attempt' ? applyAttempt(acc, ev.sent, ev.at, restFor) : applyNewBloc(acc, ev.level)), c),
         )
       })
     drain()
@@ -145,13 +145,11 @@ function ClimbPlayer({ climb, update, profile }: { climb: ActiveClimb; update: (
     }
     const cur = climb.current != null ? climb.blocs[climb.current] : undefined
     const lvl = cur ? scale.levels.find((l) => l.id === cur.level) : undefined
-    const { restSec, hardPart, targets } = lockCtx.current
+    const { restFor, targets } = lockCtx.current
     postLockState({
-      bloc: cur ? { levelLabel: lvl?.label ?? cur.level, label: cur.label, attempts: cur.attempts } : null,
+      bloc: cur ? { levelLabel: lvl?.label ?? cur.level, label: cur.label, attempts: cur.attempts, restSec: restFor(cur.level, false), restFlash: restFor(cur.level, true) } : null,
       restEnd: climb.restEnd,
-      restSec,
-      hardPart,
-      targets,
+      targets: targets.map((l) => ({ ...l, restSec: restFor(l.id, false), restFlash: restFor(l.id, true) })),
       alertFor: alertNext.current,
     })
     alertNext.current = undefined
@@ -228,7 +226,9 @@ function ClimbPlayer({ climb, update, profile }: { climb: ActiveClimb; update: (
   const restSec = volumePart ? guide.second!.restSec : guide.restSec
   const attemptsPerBoulder = volumePart ? guide.second!.attemptsPerBoulder : guide.attemptsPerBoulder
   const targetLevels = volumePart ? guide.second!.targetLevels : guide.targetLevels
-  lockCtx.current = { restSec, hardPart, targets: targetLevels.map((l) => ({ id: l.id, label: l.label })) }
+  const topIdx = Math.max(...targetLevels.map((l) => scale.levels.indexOf(l)))
+  const restFor = (level: string, flash: boolean) => restAfter(restSec, hardPart, scale.levels.findIndex((l) => l.id === level), topIdx, flash)
+  lockCtx.current = { restFor, targets: targetLevels.map((l) => ({ id: l.id, label: l.label })) }
 
   const startRest = (sec: number) => {
     say(`Repos ${sec >= 120 ? `${Math.round(sec / 60)} minutes` : `${sec} secondes`}`)
@@ -241,11 +241,10 @@ function ClimbPlayer({ climb, update, profile }: { climb: ActiveClimb; update: (
   const attempt = (sent: boolean) => {
     if (climb.current == null) return
     const flash = sent && climb.blocs[climb.current].attempts === 0
-    // Volume and technique: a boulder sent first try needs no full rest, pick the next one.
-    if (!(flash && !hardPart)) startRest(restSec)
-    if (sent) say(flash && !hardPart ? 'Bravo ! Enchaîne sur le suivant' : 'Bravo !')
+    if (sent) say('Bravo !')
+    startRest(restFor(climb.blocs[climb.current].level, flash))
     const at = Date.now()
-    update((c) => applyAttempt(c, sent, at, restSec, hardPart))
+    update((c) => applyAttempt(c, sent, at, restFor))
   }
 
   const top = (

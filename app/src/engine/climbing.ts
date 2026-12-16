@@ -369,7 +369,7 @@ export function climbGuide(type: ClimbPlanType, input: EngineInput): ClimbGuide 
         'Moitié blocs nouveaux, moitié blocs réussis récemment à refaire plus propre (pieds silencieux, sans pause) : répéter rend le mouvement fluide, varier aide à s’adapter (Orth 2018).',
         `Style du jour : ${style}. Va chercher des blocs que tu évites d’habitude.`,
         'Défi : refais certains blocs d’une 2e façon (autre méthode, autres pieds). Savoir varier ses méthodes est lié au niveau (van Bergen 2025).',
-        'Repos court (1 min 30) : tu dois rester frais, pas finir rincé.',
+        `Repos après chaque bloc (le minuteur démarre seul) : 2 min sur un ${font ? targets[targets.length - 1].label : targets[targets.length - 1].label.toLowerCase()}, 1 min 30 sinon, 1 min sur un ${font ? targets[0].label : targets[0].label.toLowerCase()} réussi du 1er coup. Frais avant la fin ? Touche Prêt.`,
       ],
       cooldown: ['5 min de marche ou blocs très faciles.', 'Étirements doux des avant-bras.'],
       restSec: 90,
@@ -472,4 +472,15 @@ export function summarizeBlocs(blocs: BoulderLog[], scaleId: string) {
   const sent = blocs.filter((b) => b.sent)
   const hardest = (list: BoulderLog[]) => list.map((b) => b.level).sort((a, b) => levelIndex(scale, b) - levelIndex(scale, a))[0]
   return { attempts, sends: sent.length, hardestSent: hardest(sent), hardestTried: hardest(blocs) }
+}
+
+/**
+ * Rest after an attempt. Hard boulders (limit) always get the full rest. In volume / technique
+ * every boulder gets a rest too, so the next one starts fresh: +30 s on the hardest target level
+ * (a near-max boulder needs more recovery), -30 s after flashing an easier one (min 30 s).
+ */
+export function restAfter(baseSec: number, hardPart: boolean, levelIdx: number, topIdx: number, flash: boolean): number {
+  if (hardPart) return baseSec
+  if (levelIdx >= topIdx) return baseSec + 30
+  return flash ? Math.max(30, baseSec - 30) : baseSec
 }

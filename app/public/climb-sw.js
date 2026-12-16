@@ -112,14 +112,14 @@ self.addEventListener('notificationclick', (e) => {
       ...s,
       alertFor: undefined,
       bloc: sent ? null : { ...s.bloc, attempts: s.bloc.attempts + 1 },
-      restEnd: flash && !s.hardPart ? null : at + s.restSec * 1000,
+      restEnd: at + (flash ? s.bloc.restFlash : s.bloc.restSec) * 1000,
     }
     praise = sent ? 'Bravo !' : undefined
   } else if (e.action.startsWith('new:')) {
     const id = e.action.slice(4)
     const lvl = s.targets.find((l) => l.id === id)
     ev = { kind: 'new', level: id, at }
-    next = { ...s, alertFor: undefined, bloc: { levelLabel: lvl ? lvl.label : id, attempts: 0 } }
+    next = { ...s, alertFor: undefined, bloc: { levelLabel: lvl ? lvl.label : id, attempts: 0, restSec: lvl ? lvl.restSec : 90, restFlash: lvl ? lvl.restFlash : 90 } }
   } else return
   e.waitUntil(
     addEvent(ev)

@@ -315,7 +315,7 @@ export function climbGuide(type: ClimbPlanType, input: EngineInput): ClimbGuide 
       ],
       main: [
         `35–40 min de limite : 3 à 4 blocs ${targets.map(name).join(' ou ')}, repos 3 min entre les essais.${nextTry}`,
-        `Puis 20 min de volume : blocs ${second.map(name).join(' et ')}, 1 à 2 essais chacun, repos 1 min 30.`,
+        `Puis 20 min de volume : blocs ${second.map(name).join(' et ')}, 1 à 2 essais chacun, repos 1 min 30 (1 min si réussi du 1er coup).`,
         'L’app passe toute seule au volume après 40 min.',
         'Arrête les essais durs dès que tu rates des mouvements que tu passais avant.',
       ],
@@ -393,6 +393,7 @@ export function climbGuide(type: ClimbPlanType, input: EngineInput): ClimbGuide 
       'Pieds silencieux : pose chaque pied sans bruit.',
       'Mains qui survolent : marque 1 s au-dessus de la prise avant de la prendre.',
       'Même bloc, 2 méthodes différentes.',
+      'Repos après chaque bloc (le minuteur démarre seul) : 1 min, 30 s si réussi du 1er coup. Frais avant la fin ? Touche Prêt.',
     ],
     cooldown: ['Étirements doux des avant-bras et des épaules.'],
     restSec: 60,
@@ -476,8 +477,8 @@ export function summarizeBlocs(blocs: BoulderLog[], scaleId: string) {
 
 /**
  * Rest after an attempt. Hard boulders (limit) always get the full rest. In volume / technique
- * every boulder gets a rest too, so the next one starts fresh: +30 s on the hardest target level
- * (a near-max boulder needs more recovery), -30 s after flashing an easier one (min 30 s).
+ * every boulder gets a rest too, so the next one starts fresh: +30 s from `topIdx` up (hardest level
+ * of a volume session, near max), -30 s after flashing an easier one (min 30 s).
  */
 export function restAfter(baseSec: number, hardPart: boolean, levelIdx: number, topIdx: number, flash: boolean): number {
   if (hardPart) return baseSec

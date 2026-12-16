@@ -226,7 +226,9 @@ function ClimbPlayer({ climb, update, profile }: { climb: ActiveClimb; update: (
   const restSec = volumePart ? guide.second!.restSec : guide.restSec
   const attemptsPerBoulder = volumePart ? guide.second!.attemptsPerBoulder : guide.attemptsPerBoulder
   const targetLevels = volumePart ? guide.second!.targetLevels : guide.targetLevels
-  const topIdx = Math.max(...targetLevels.map((l) => scale.levels.indexOf(l)))
+  // Longer rest only on the hardest level of a volume session (near max). Mixed volume part and
+  // technique keep their short rests.
+  const topIdx = climb.type === 'volume' ? Math.max(...targetLevels.map((l) => scale.levels.indexOf(l))) : Infinity
   const restFor = (level: string, flash: boolean) => restAfter(restSec, hardPart, scale.levels.findIndex((l) => l.id === level), topIdx, flash)
   lockCtx.current = { restFor, targets: targetLevels.map((l) => ({ id: l.id, label: l.label })) }
 

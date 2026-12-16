@@ -15,3 +15,14 @@ describe('restAfter', () => {
     expect(restAfter(60, false, 1, 2, true)).toBe(30)
   })
 })
+
+describe('restAfter, soft sessions', () => {
+  it('technique and mixed volume part: no longer rest on their top level', () => {
+    // technique: base 60, no top boost (topIdx = Infinity)
+    expect(restAfter(60, false, 2, Infinity, true)).toBe(30)
+    expect(restAfter(60, false, 2, Infinity, false)).toBe(60)
+    // mixed volume part: violets only, base 90
+    expect(restAfter(90, false, 3, Infinity, false)).toBe(90)
+    expect(restAfter(90, false, 3, Infinity, true)).toBe(60)
+  })
+})

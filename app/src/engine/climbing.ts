@@ -365,8 +365,8 @@ export function climbGuide(type: ClimbPlanType, input: EngineInput): ClimbGuide 
       why: [],
       warmup: [...warmBase, '2–3 blocs à réglettes de plus en plus petites avant d’attaquer la série (montée en charge des doigts).'],
       main: [
-        `12–15 blocs ${targets.map(name).join(' et ')}, 1 à 2 essais chacun : au niveau le plus dur, seulement ceux qui passent en 1–2 essais (sinon, reste un niveau en dessous).`,
-        'Moitié blocs nouveaux, moitié blocs réussis récemment à refaire plus propre (pieds silencieux, sans pause) : répéter rend le mouvement fluide, varier aide à s’adapter (Orth 2018).',
+        `12–15 blocs ${targets.map(name).join(' et ')}, 1 à 2 essais chacun.`,
+        `Des ${name(targets[0])} nouveaux, et des ${name(targets[targets.length - 1])} déjà réussis à refaire plus propre (pieds silencieux, sans pause) : répéter rend le mouvement fluide, varier aide à s’adapter (Orth 2018). Un ${font ? targets[targets.length - 1].label : targets[targets.length - 1].label.toLowerCase()} nouveau prend plus de 2 essais ? Garde-le pour une séance limite.`,
         `Style du jour : ${style}. Va chercher des blocs que tu évites d’habitude.`,
         'Défi : refais certains blocs d’une 2e façon (autre méthode, autres pieds). Savoir varier ses méthodes est lié au niveau (van Bergen 2025).',
         `Repos après chaque bloc (le minuteur démarre seul) : 2 min sur un ${font ? targets[targets.length - 1].label : targets[targets.length - 1].label.toLowerCase()}, 1 min 30 sinon, 1 min sur un ${font ? targets[0].label : targets[0].label.toLowerCase()} réussi du 1er coup. Frais avant la fin ? Touche Prêt.`,

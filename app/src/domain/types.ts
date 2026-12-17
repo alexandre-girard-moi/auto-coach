@@ -90,6 +90,8 @@ export interface Exercise {
   rir?: number // répétitions en réserve visées
   /** Can be done during the rest of another exercise (low fatigue, no grip). */
   fillerOk: boolean
+  /** Done with a short dumbbell: load in kg built from the bar and plate pairs. */
+  dumbbell?: boolean
   /** Uses added load (kg) that the app tracks and progresses. */
   loadable?: boolean
   /** Variants per side (each side counted). */
@@ -264,6 +266,8 @@ export interface UserProfile {
   weightedPullupExperienceKg: number
   /** Plates owned for weighted pull-ups (kg each). Loads snap to what they can build. */
   plates?: number[]
+  /** Empty short dumbbell bar (kg). Plates go on it in pairs. */
+  dumbbellBarKg?: number
   mainGoal: 'maxStrength' | 'power' | 'general'
   secondaryGoal: 'power' | 'maxStrength' | 'general'
   weeklyClimbing: number

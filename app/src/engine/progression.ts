@@ -1,7 +1,7 @@
 import type { Exercise, ExerciseSet, StructureId } from '../domain/types'
 import { clamp, hoursBetween, roundTo, type EngineInput } from './context'
 import { BREAK_DAYS } from './breaks'
-import { nextAbove, snapDown } from './plates'
+import { dumbbellLoads, nextAbove, snapDown, snapToList } from './plates'
 import { activePain, lastResolved, repriseFor } from './pain'
 
 /** Finger max loads during a deload week (re-exported by periodization.ts). */
@@ -129,7 +129,44 @@ export function suggest(ex: Exercise, input: EngineInput): Suggestion {
     }
   }
   if (ex.id === 'pullup-base') return suggestPullupBase(ex, input, hist, pain)
+  if (ex.dumbbell) return suggestDumbbell(ex, input, hist, pain)
   return suggestBodyweight(ex, hist, pain)
+}
+
+/** Reps cap before a load jump of more than 50 % (e.g. 2 -> 6 kg): build more reps first. */
+export const DUMBBELL_BIG_JUMP_REPS = 25
+
+/**
+ * Dumbbell exercise (wrist extensions): double progression on the loads the bar and plate pairs
+ * can build. Reps go up to the top of the range, then the next load restarts at the bottom.
+ * A jump of more than 50 % waits for 25 reps and restarts at 10.
+ * Without a bar weight: reps only, as before.
+ */
+function suggestDumbbell(ex: Exercise, input: EngineInput, hist: SessionPerf[], pain: boolean): Suggestion {
+  const loads = input.profile.equipment.includes('weights') ? dumbbellLoads(input.profile.dumbbellBarKg, input.profile.plates) : []
+  if (!loads.length) return suggestBodyweight(ex, hist, pain)
+  const last = hist.find((h) => h.sets.some((s) => s.loadKg != null))
+  const kg = (x: number) => `${String(x).replace('.', ',')} kg`
+  if (!last) return { target: ex.targetMin, loadKg: loads[0], note: `Charge de départ : ${kg(loads[0])}.` }
+  const L = snapToList(mode(last.sets.map((s) => s.loadKg ?? loads[0])) ?? loads[0], loads)
+  const atL = last.sets.filter((s) => (s.loadKg ?? loads[0]) === L).map((s) => s.reps ?? 0).filter((r) => r > 0)
+  const minR = atL.length ? Math.min(...atL) : ex.targetMin
+  const next = loads.find((x) => x > L + 1e-9)
+  const big = next != null && next > L * 1.5
+  const cap = big ? DUMBBELL_BIG_JUMP_REPS : ex.targetMax
+  const feel = sessionFeel(last)
+  if (pain) return { target: clamp(minR, ex.targetMin, cap), loadKg: L, note: 'Douleur signalée : charge et reps maintenues.' }
+  if (feel === 'hard') return { target: ex.targetMin, loadKg: L, note: `Trop dur la dernière fois : ${ex.targetMin} reps à ${kg(L)}.` }
+  if (minR >= cap) {
+    if (next == null) return { target: cap, loadKg: L, note: `Charge max de ton haltère (${kg(L)}) : ralentis la descente (3 s) pour progresser, ou ajoute une paire de disques.` }
+    return { target: big ? 10 : ex.targetMin, loadKg: next, note: `Charge suivante : ${kg(next)}.` }
+  }
+  const inc = feel === 'easy' ? 3 : 1
+  return {
+    target: clamp(minR + inc, ex.targetMin, cap),
+    loadKg: L,
+    note: big ? `Prochaine charge possible ${kg(next!)} (gros saut) : monte d’abord à ${cap} reps à ${kg(L)}. Une paire de disques de 1 kg rendrait la progression plus douce.` : undefined,
+  }
 }
 
 /** Base pull-ups: the band-assisted level is skipped when no band is ticked. */

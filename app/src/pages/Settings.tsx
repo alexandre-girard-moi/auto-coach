@@ -1,4 +1,4 @@
-import { achievableLoads, parsePlates } from '../engine/plates'
+import { achievableLoads, dumbbellLoads, parsePlates } from '../engine/plates'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { useRef } from 'react'
 import { exportAll, getProfile, getRules, importAll, saveProfile, saveRules } from '../db/db'
@@ -132,6 +132,24 @@ export default function Settings() {
             />
             {profile.plates?.length ? (
               <span className="muted small">Charges possibles : {achievableLoads(profile.plates).filter((x) => x > 0).map((x) => String(x).replace('.', ',')).join(', ')} kg</span>
+            ) : null}
+          </label>
+        )}
+        {profile.equipment.includes('weights') && (
+          <label className="field" style={{ marginTop: 8 }}>
+            <span>Barre courte d’haltère, à vide (kg) — pour les extensions de poignets (disques par paires)</span>
+            <input
+              key={String(profile.dumbbellBarKg ?? '')}
+              inputMode="decimal"
+              defaultValue={profile.dumbbellBarKg != null ? String(profile.dumbbellBarKg).replace('.', ',') : ''}
+              placeholder="ex. 2 (vide si pas de barre)"
+              onBlur={(e) => {
+                const v = Number(e.target.value.replace(',', '.'))
+                set('dumbbellBarKg', e.target.value.trim() && v > 0 ? v : undefined)
+              }}
+            />
+            {profile.dumbbellBarKg ? (
+              <span className="muted small">Charges haltère : {dumbbellLoads(profile.dumbbellBarKg, profile.plates).map((x) => String(x).replace('.', ',')).join(', ')} kg</span>
             ) : null}
           </label>
         )}

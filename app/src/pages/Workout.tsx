@@ -12,7 +12,7 @@ import { loadActive, saveActive, type ActiveWorkout } from '../lib/activeWorkout
 import { loadClimb, resumeClimbAfterHangs } from '../lib/activeClimb'
 import { beep, keepAwake, onVisible, speak, unlockAudio, vibrate } from '../lib/audio'
 import { planSeconds, READY_SEC } from '../engine/generator'
-import { describeStep, fmtClock, fmtKg, fmtWeight } from '../lib/format'
+import { describeStep, fmtClock, fmtKg, fmtWeight, fmtDumbbell } from '../lib/format'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { useEngineInput } from '../hooks/useEngine'
 import { bestFingerLoad, pullE1RM, sessionGains } from '../engine/gains'
@@ -232,7 +232,7 @@ function Player({
       const upcoming = ni >= 0 ? aw.plan.steps[ni] : null
       setShowHow(false)
       setRestHow(upcoming?.kind === 'work' && isNew(upcoming.exerciseId, upcoming.setNumber))
-      const n = ni >= 0 ? describeStep(effectiveStep(aw, ni), bw, profile.plates) : null
+      const n = ni >= 0 ? describeStep(effectiveStep(aw, ni), bw, profile.plates, profile.dumbbellBarKg) : null
       const nStep = ni >= 0 ? aw.plan.steps[ni] : null
       const isFiller = nStep?.kind === 'work' && nStep.filler
       say(
@@ -250,7 +250,7 @@ function Player({
       setReps(step.target)
       setAssist('')
       setPendingRir(null)
-      const d = describeStep(step, bw, profile.plates)
+      const d = describeStep(step, bw, profile.plates, profile.dumbbellBarKg)
       const cues = fresh ? EXERCISE_BY_ID[step.exerciseId]?.cues.slice(0, 2) ?? [] : []
       say([fresh ? 'Nouvel exercice : ' + d.speech : d.speech, ...cues].join('. '))
       const ready = fresh ? READY_NEW_SEC : READY_SEC
@@ -282,9 +282,9 @@ function Player({
     if (step.kind === 'rest') {
       const left = Math.max(0, Math.round(((restEnd ?? Date.now()) - Date.now()) / 1000))
       const ni = nextWork(aw, aw.idx + 1)
-      say(`Repos, encore ${left} secondes.${ni >= 0 ? ` Ensuite : ${describeStep(effectiveStep(aw, ni), bw, profile.plates).title}.` : ''}`, true)
+      say(`Repos, encore ${left} secondes.${ni >= 0 ? ` Ensuite : ${describeStep(effectiveStep(aw, ni), bw, profile.plates, profile.dumbbellBarKg).title}.` : ''}`, true)
     } else {
-      say(describeStep(step, bw, profile.plates).speech, true)
+      say(describeStep(step, bw, profile.plates, profile.dumbbellBarKg).speech, true)
     }
   }
   useEffect(
@@ -324,7 +324,7 @@ function Player({
         setNumber: step.setNumber,
         reps: step.mode === 'reps' ? reps : step.repeats,
         durationSec: step.mode === 'time' ? step.target : undefined,
-        loadKg: step.exerciseId === 'weighted-pullup' ? step.loadKg : fingerLoad ?? undefined,
+        loadKg: step.exerciseId === 'weighted-pullup' || EXERCISE_BY_ID[step.exerciseId]?.dumbbell ? step.loadKg : fingerLoad ?? undefined,
         assistKg,
         variant: step.variant,
         level: step.level,
@@ -344,7 +344,7 @@ function Player({
     if (cued.current.idx !== aw.idx) cued.current = { idx: aw.idx }
     if (left <= 10 && left > 3 && !cued.current.ten && step.sec > 25 && ni >= 0) {
       cued.current.ten = true
-      say(`Dans 10 secondes : ${describeStep(effectiveStep(aw, ni), bw, profile.plates).speech}`)
+      say(`Dans 10 secondes : ${describeStep(effectiveStep(aw, ni), bw, profile.plates, profile.dumbbellBarKg).speech}`)
     }
     if (left <= 3 && left > 0 && Math.abs(left - Math.round(left)) < 0.11) bip(660, 120)
     if (left <= 0) {
@@ -517,7 +517,7 @@ function Player({
 
   const remainingSec = planSeconds(aw.plan.steps.slice(aw.idx), EXERCISE_BY_ID)
   const ni = nextWork(aw, aw.idx + (step.kind === 'rest' ? 1 : 1))
-  const nextDesc = ni >= 0 ? describeStep(effectiveStep(aw, ni), bw, profile.plates) : null
+  const nextDesc = ni >= 0 ? describeStep(effectiveStep(aw, ni), bw, profile.plates, profile.dumbbellBarKg) : null
   const nextIsFiller = ni >= 0 && aw.plan.steps[ni].kind === 'work' && (aw.plan.steps[ni] as { filler?: boolean }).filler
 
   // "J'ai mal": the zone is recorded, remaining steps loading it are removed.
@@ -544,7 +544,7 @@ function Player({
     })
   }
 
-  const d = step.kind === 'work' ? describeStep(step, bw, profile.plates) : null
+  const d = step.kind === 'work' ? describeStep(step, bw, profile.plates, profile.dumbbellBarKg) : null
   const pausedLeft = paused != null ? paused / 1000 : null
 
   return (
@@ -689,6 +689,7 @@ function Player({
           ) : (
             <>
               <div className="player-target">Objectif : {step.target} reps{ex?.perSide ? ' par côté' : ''}{ex?.rir != null && !step.filler ? ` · garder ${ex.rir} en réserve` : ''}</div>
+              {ex?.dumbbell && step.loadKg != null && <div className="player-target">Haltère : {fmtDumbbell(step.loadKg, profile.dumbbellBarKg, profile.plates)}</div>}
               {step.loadKg != null && step.exerciseId === 'weighted-pullup' && (
                 <div className="stepper">
                   <button onClick={() => changeLoad(-1.25)}>−</button>

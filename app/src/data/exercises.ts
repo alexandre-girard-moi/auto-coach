@@ -630,6 +630,7 @@ export const EXERCISES: Exercise[] = [
     // Light prevention work for the elbow (extensors): allowed during pull rests, never next to finger work.
     fillerOk: true,
     perSide: true,
+    dumbbell: true,
     workSec: 60,
   },
 

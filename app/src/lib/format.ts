@@ -1,4 +1,4 @@
-import { fmtPlates, plateCombo } from '../engine/plates'
+import { fmtPlates, plateCombo, dumbbellSide } from '../engine/plates'
 import type { ActivitySession, Focus, WorkoutStep } from '../domain/types'
 import { EXERCISE_BY_ID } from '../data/exercises'
 
@@ -59,8 +59,17 @@ export function sessionTitle(s: ActivitySession) {
   return s.title || KIND_LABEL[sessionKind(s)]
 }
 
+/** Dumbbell load with what goes on the bar, e.g. "6 kg (barre + 2 kg de chaque côté)". */
+export function fmtDumbbell(load: number, bar: number | undefined, plates: number[] | undefined): string {
+  const kg = (x: number) => String(x).replace('.', ',')
+  if (bar == null) return `${kg(load)} kg`
+  const side = dumbbellSide(load, bar, plates)
+  if (!side) return `${kg(load)} kg`
+  return side.length ? `${kg(load)} kg (barre + ${side.map(kg).join(' + ')} kg de chaque côté)` : `${kg(load)} kg (barre seule)`
+}
+
 /** Spoken / displayed description of a work step. */
-export function describeStep(step: WorkoutStep, bodyweight: number, plates?: number[]): { title: string; target: string; speech: string } {
+export function describeStep(step: WorkoutStep, bodyweight: number, plates?: number[], dumbbellBar?: number): { title: string; target: string; speech: string } {
   if (step.kind === 'rest') return { title: 'Repos', target: fmtClock(step.sec), speech: `Repos. Ensuite : ${step.nextLabel}` }
   const ex = EXERCISE_BY_ID[step.exerciseId]
   const name = ex?.name ?? step.exerciseId
@@ -80,6 +89,10 @@ export function describeStep(step: WorkoutStep, bodyweight: number, plates?: num
       target += ` (${fmtPlates(combo)})`
       speech += combo.length > 1 ? ` : ${combo.map((p) => String(p).replace('.', ',')).join(' plus ')}` : ''
     }
+  } else if (step.loadKg != null && ex?.dumbbell) {
+    const d = fmtDumbbell(step.loadKg, dumbbellBar, plates)
+    target += ` · ${d}`
+    speech += `, haltère ${d.replace(/[()]/g, '').replace(/\./g, ',')}`
   } else if (step.loadKg != null) {
     const scale = Math.round((bodyweight - step.loadKg) * 10) / 10
     target += ` · charge ${step.loadKg} kg (balance ≈ ${scale} kg)`

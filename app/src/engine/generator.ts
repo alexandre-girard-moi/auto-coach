@@ -1,4 +1,4 @@
-import { snapDown } from './plates'
+import { dumbbellLoads, snapDown, snapToList } from './plates'
 import type {
   Exercise,
   Focus,
@@ -207,6 +207,11 @@ class Builder {
     let load = v ? sug.loadByVariant?.[v.label] : sug.loadKg
     // Added weight (pull-ups): only loads the user's plates can build.
     if (load != null && ex.id === 'weighted-pullup') load = snapDown(load, this.ctx.input.profile.plates)
+    // Dumbbell: only what the bar and plate pairs build, never below the empty bar.
+    if (load != null && ex.dumbbell) {
+      const loads = dumbbellLoads(this.ctx.input.profile.dumbbellBarKg, this.ctx.input.profile.plates)
+      if (loads.length) load = snapToList(load, loads)
+    }
     return {
       kind: 'work',
       exerciseId: ex.id,

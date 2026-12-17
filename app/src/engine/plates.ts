@@ -65,3 +65,34 @@ export function parsePlates(text: string): number[] {
 }
 
 export const fmtPlates = (plates: number[]) => plates.map((p) => String(p).replace('.', ',')).join(' + ')
+
+/**
+ * Short dumbbell loads: the bar plus plates in pairs (one each side). Empty without a bar weight.
+ * e.g. bar 2 kg, plates 10 5 2 2 2 -> [2, 6].
+ */
+export function dumbbellLoads(bar: number | undefined, plates: number[] | undefined): number[] {
+  if (!(bar != null && bar > 0)) return []
+  const count = new Map<number, number>()
+  for (const p of plates ?? []) if (p > 0) count.set(p, (count.get(p) ?? 0) + 1)
+  const pairs: number[] = []
+  for (const [p, n] of count) for (let i = 0; i < Math.floor(n / 2); i++) pairs.push(p * 2)
+  return achievableLoads(pairs).map((x) => Math.round((bar + x) * 100) / 100)
+}
+
+/** Plates on each side of the dumbbell for a load (e.g. 6 kg on a 2 kg bar -> [2]). */
+export function dumbbellSide(load: number, bar: number, plates: number[] | undefined): number[] | undefined {
+  const perSide = (load - bar) / 2
+  if (perSide < 1e-9) return []
+  const half: number[] = []
+  const count = new Map<number, number>()
+  for (const p of plates ?? []) if (p > 0) count.set(p, (count.get(p) ?? 0) + 1)
+  for (const [p, n] of count) for (let i = 0; i < Math.floor(n / 2); i++) half.push(p)
+  return plateCombo(perSide, half)
+}
+
+/** Heaviest value of a load list not above the target, else the lightest one. */
+export function snapToList(target: number, list: number[]): number {
+  let best = list[0]
+  for (const x of list) if (x <= target + 1e-9) best = x
+  return best
+}

@@ -309,6 +309,8 @@ export interface Recommendation {
   plan?: WorkoutPlan
   /** Optional extra plan (e.g. finger block before climbing). */
   option?: WorkoutPlan
+  /** Short light finger work that can be done on top of today's session. */
+  addOn?: WorkoutPlan
   /** Bouldering session type when climbing is recommended. */
   climb?: { type: ClimbPlanType; reasons: string[] }
   alternatives: { focus: Focus; title: string; reason: string }[]

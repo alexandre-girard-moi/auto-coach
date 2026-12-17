@@ -433,6 +433,12 @@ export function recommend(rawInput: EngineInput, forcedFocus?: Focus, opts: Reco
     .slice(0, 3)
     .map((x) => ({ focus: x.focus, title: FOCUS_LABEL[x.focus], reason: x.reasons[0] ?? '' }))
 
+  // Light finger work adds to the heavy work instead of replacing it (Gilmore 2024): offered on top
+  // of a session that does not already load the fingers, whenever it is not blocked.
+  const addOn =
+    !forcedFocus && light && !light.blocked && !exhausted && !(['lightFingers', 'maxStrength', 'power', 'climbing', 'rest'] as Focus[]).includes(best.focus)
+      ? generatePlan('lightFingers', input, recovery).plan
+      : undefined
   const climb = best.focus === 'climbing' ? chooseClimbType(input, recovery) : undefined
   const option = climb?.type === 'limit' ? preClimbOption(rawInput) : undefined
   return {
@@ -443,6 +449,7 @@ export function recommend(rawInput: EngineInput, forcedFocus?: Focus, opts: Reco
     warnings,
     plan: planRes.plan,
     option,
+    addOn,
     climb,
     alternatives,
     recovery,

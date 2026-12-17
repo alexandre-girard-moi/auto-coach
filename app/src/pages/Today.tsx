@@ -244,6 +244,17 @@ export default function Today() {
             </button>
           </div>
         )}
+        {rec.addOn && !active && (
+          <div className="info" style={{ marginTop: 12 }}>
+            <b>+ {rec.addOn.title} possible (~{rec.addOn.estimatedMin} min)</b>
+            <p className="small">
+              En plus de ta séance, avant ou après : effort léger (4/10 max), sans fatigue pour demain. Le travail léger et fréquent des doigts s’ajoute au travail lourd (Gilmore 2024).
+            </p>
+            <button style={{ width: '100%' }} onClick={() => { startWorkout(rec.addOn!); nav('/workout') }}>
+              Le faire maintenant
+            </button>
+          </div>
+        )}
         {rec.focus === 'rest' &&<p className="muted">Rien à faire : profite. Ton corps progresse pendant le repos.</p>}
       </div>
 

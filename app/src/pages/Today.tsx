@@ -235,7 +235,7 @@ export default function Today() {
           <div className="info" style={{ marginTop: 12 }}>
             <b>Option : {rec.option.title} (~{rec.option.estimatedMin} min)</b>
             <p className="small">
-              Tes doigts sont frais. Tu peux faire 3 suspensions intenses sur le Penta au début de ta séance : jours durs vraiment durs, jours faciles vraiment faciles.
+              Tes doigts sont frais. Tu peux faire 3 suspensions intenses au fingerboard de la salle au début de ta séance : jours durs vraiment durs, jours faciles vraiment faciles.
               {' '}{rec.option.notes.join(' ')}
             </p>
             <p className="small">Avec la séance guidée, elle te sera proposée automatiquement à la fin de l’échauffement.</p>

@@ -69,6 +69,20 @@ export const HOWTO: Record<string, HowTo> = {
     mistakes: ['Arquer complètement (pouce sur l’index)', 'Charger d’un coup', 'Changer de trou d’une séance à l’autre'],
     video: 'no hang device lifting edge technique',
   },
+  'gym-hang': {
+    setup: 'Fingerboard de la salle, après ton échauffement sur blocs faciles. Repère la réglette indiquée (ou la plus proche).',
+    steps: [
+      'Prends la réglette à deux mains, semi-arqué (2e phalange à ~90°), épaules engagées.',
+      'Décolle les pieds doucement, sans sauter ni donner d’à-coup.',
+      'Tiens 10 s à ~8/10 : tu pourrais tenir ~3 s de plus. Jamais jusqu’à l’échec.',
+      'Pose les pieds et laisse la planche aux autres pendant ton repos.',
+      'En fin de séance, dis si c’était facile ou dur : l’app ajuste la taille de réglette la prochaine fois.',
+    ],
+    mistakes: ['Sauter sur la prise', 'Aller jusqu’à l’échec', 'Changer de réglette d’une suspension à l’autre'],
+    easier: 'Garde un pied posé sur une prise.',
+    harder: 'Réglette plus petite la prochaine fois (pas de lest à la salle).',
+    video: 'max hangs hangboard 10 seconds technique',
+  },
   'finger-test': {
     setup:
       'Comme le no-hang force max : Penta suspendu à la barre, debout sur la balance, deux mains. Doigts bien échauffés (l’app fait l’échauffement avant).',

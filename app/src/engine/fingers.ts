@@ -18,7 +18,7 @@ import { computeRecovery } from './recovery'
  * low, which keeps the derived loads on the safe side.
  */
 
-export const FINGER_MAX_IDS = ['max-nohang', 'repeater-nohang', 'finger-test']
+export const FINGER_MAX_IDS = ['max-nohang', 'repeater-nohang', 'finger-test', 'gym-hang']
 export const FINGER_MAX_RESIDUAL = 0.33
 export const FINGER_MIN_HOURS_BETWEEN_MAX = 44
 /** Same delay as max hangs (see above). */

@@ -657,11 +657,13 @@ export function generatePlan(focus: Focus, input: EngineInput, recovery: Recover
 /**
  * Optional short finger block on a climbing day, done after the climbing warm-up and
  * before limit attempts ("keep hard days hard", Lattice). Only when fingers are fresh.
+ * Done at the gym: 10 s hangs on the gym fingerboard (no scale, no Penta), the edge size sets the
+ * load. Rests are taken off the board so that others can use it.
  */
 export function generatePreClimb(input: EngineInput, recovery: RecoveryState[]): WorkoutPlan | undefined {
   const ctx = makeCtx(input, recovery)
-  const fingers = ctx.byId['max-nohang']
-  if (!fingers || !ctx.usable(fingers)) return undefined
+  const fingers = ctx.byId['gym-hang']
+  if (!fingers || !ctx.usable(fingers, true)) return undefined
   if (lastHardClimbHours(input) < 48) return undefined
   // No pre-climb block during a return after pain, or with pain / return on arms and shoulders.
   if ((['fingers', 'forearms', 'elbowFlexors', 'shoulders'] as StructureId[]).some((k) => ctx.rec[k].reprise || ctx.rec[k].status === 'pain')) return undefined
@@ -669,13 +671,14 @@ export function generatePreClimb(input: EngineInput, recovery: RecoveryState[]):
   if (deloadStatus(input).active || returnFromBreak(input)) return undefined
   const b = new Builder(ctx)
   // Done after the climbing warm-up, which already loads the fingers progressively (easy boulders,
-  // small edges): only the two top steps of the hang ramp are kept.
-  fingerWarmup(b, ctx, fingers, 1, [0.75, 0.85])
+  // small edges): two short hangs on a big hold are enough.
+  for (const [i, note] of ['Échauffement 1/2 : grosse prise (30 mm ou plus), effort 5/10', 'Échauffement 2/2 : grosse prise, effort 7/10'].entries()) {
+    b.steps.push({ kind: 'work', exerciseId: fingers.id, setNumber: 0, totalSets: 1, mode: 'time', target: 5, note })
+    b.rest(i === 0 ? 60 : 120, i === 0 ? 'Échauffement 2/2' : fingers.name)
+  }
   b.paired(fingers, 3, [])
-  const grip = input.profile.pentaGrip?.trim()
-  if (grip) b.notes.push(`Prise Penta : ${grip} (la même à chaque séance).`)
   b.trimTrailingRest()
-  b.notes.push('À faire après ton échauffement sur blocs faciles, avant les essais durs. Puis 10–15 min de transition avant tes blocs max.')
+  b.notes.push('Au fingerboard de la salle, après ton échauffement sur blocs faciles, avant les essais durs. Repos loin de la planche : laisse la place aux autres. Puis 10 min de transition avant tes blocs max.')
   return { ...finish(b, 'maxStrength', 'Doigts avant de grimper'), kind: 'preClimb' }
 }
 

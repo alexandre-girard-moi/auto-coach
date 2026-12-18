@@ -53,6 +53,7 @@ export function estimateAdded1RM(bodyweight: number, load: number, reps: number,
 const RISKY: Partial<Record<string, StructureId[]>> = {
   'weighted-pullup': ['pulling', 'elbowFlexors', 'shoulders', 'fingers'],
   'max-nohang': ['fingers', 'forearms'],
+  'gym-hang': ['fingers', 'forearms'],
   'light-nohang': ['fingers', 'forearms'],
   'finger-test': ['fingers', 'forearms'],
   'repeater-nohang': ['fingers', 'forearms'],
@@ -71,7 +72,7 @@ const mode = (vals: number[]) => {
 }
 
 /** Under-18 restriction: no maximal finger work, no finger test, no added load. */
-export const MINOR_BLOCKED = ['max-nohang', 'repeater-nohang', 'finger-test', 'weighted-pullup']
+export const MINOR_BLOCKED = ['max-nohang', 'repeater-nohang', 'finger-test', 'gym-hang', 'weighted-pullup']
 
 /**
  * Strict pull-ups the user can do: the profile value, or more when strict sets of the base
@@ -129,8 +130,27 @@ export function suggest(ex: Exercise, input: EngineInput): Suggestion {
     }
   }
   if (ex.id === 'pullup-base') return suggestPullupBase(ex, input, hist, pain)
+  if (ex.id === 'gym-hang') return suggestGymHang(ex, hist, pain)
   if (ex.dumbbell) return suggestDumbbell(ex, input, hist, pain)
   return suggestBodyweight(ex, hist, pain)
+}
+
+/**
+ * Gym fingerboard hangs (no scale): always 10 s, the edge size is the load. Declared feel moves
+ * one edge size: easy -> smaller, hard -> bigger, ok -> same edge.
+ */
+function suggestGymHang(ex: Exercise, hist: SessionPerf[], pain: boolean): Suggestion {
+  const max = ex.levels!.length - 1
+  const start = ex.startLevel ?? 0
+  const last = hist[0]
+  if (!last) return { target: ex.targetMin, level: start, note: 'Première fois : réglette de 20 mm. Trop facile (tu tiendrais bien plus de 13 s) ? Prends plus petit dès la suspension suivante et réponds « facile » en fin de séance.' }
+  const level = last.sets.find((s) => s.level != null)?.level ?? start
+  if (pain) return { target: ex.targetMin, level, note: 'Douleur signalée : même réglette.' }
+  const feel = sessionFeel(last)
+  if (feel === 'hard' && level > 0) return { target: ex.targetMin, level: level - 1, note: `Trop dur la dernière fois : ${ex.levels![level - 1]}.` }
+  if (feel === 'easy' && level < max) return { target: ex.targetMin, level: level + 1, note: `Trop facile la dernière fois : ${ex.levels![level + 1]}.` }
+  if (feel === 'easy') return { target: ex.targetMin, level, note: 'Plus petite réglette atteinte : passe aux suspensions lestées à la maison.' }
+  return { target: ex.targetMin, level }
 }
 
 /** Reps cap before a load jump of more than 50 % (e.g. 2 -> 6 kg): build more reps first. */

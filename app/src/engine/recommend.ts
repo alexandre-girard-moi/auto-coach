@@ -459,14 +459,14 @@ export function recommend(rawInput: EngineInput, forcedFocus?: Focus, opts: Reco
 /**
  * Pre-climb finger block (3 max hangs after the climbing warm-up) offered on limit days.
  * Shared by Today and the guided climbing session. Undefined when already done today, when the
- * goal is not max strength, without a Penta, or when generatePreClimb refuses (readiness, pain,
+ * goal is not max strength, or when generatePreClimb refuses (readiness, pain,
  * return, deload, break, minors).
  */
 export function preClimbOption(rawInput: EngineInput): WorkoutPlan | undefined {
   const input = withClimbDays(rawInput)
   const today = dayKey(input.now)
   if (input.sessions.some((s) => !s.planned && s.preClimb && dayKey(s.date) === today)) return undefined
-  if (input.profile.mainGoal !== 'maxStrength' || !input.profile.equipment.includes('penta')) return undefined
+  if (input.profile.mainGoal !== 'maxStrength') return undefined
   const option = generatePreClimb(input, computeRecovery(input))
   if (!option) return undefined
   // 3+ fixed climbing days leave no free day 44 h after a hard climb and not before the next one:

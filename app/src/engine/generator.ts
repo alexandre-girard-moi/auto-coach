@@ -58,7 +58,8 @@ export function exerciseBlocker(ex: Exercise, rec: RecMap): string | null {
     const main = w >= 0.5
     const secondary = w >= 0.2
     let max: RecoveryStatus = 'unavailable'
-    if (main) max = hard ? 'available' : 'partial'
+    // Light work (e.g. light no-hang at 30–40 %) is fine on a fatigued structure, not on an unavailable one.
+    if (main) max = hard ? 'available' : ex.intensity === 'light' ? 'fatigued' : 'partial'
     else if (secondary) max = hard ? 'partial' : 'fatigued'
     if (!le(status, max)) return `${zone} : ${STATUS_LABEL[status].toLowerCase()}`
   }
@@ -459,6 +460,17 @@ function fingerWarmup(b: Builder, ctx: Ctx, main: Exercise, loadFactor = 1, step
   }
 }
 
+/** Last measured finger set read 0 on the scale without a backpack: the bodyweight was not enough. */
+function scaleSaturated(input: EngineInput): boolean {
+  const ids = new Set(['max-nohang', 'finger-test', 'repeater-nohang'])
+  const sessions = new Map(input.sessions.map((s) => [s.id, s.date]))
+  const last = input.sets
+    .filter((s) => ids.has(s.exerciseId) && !s.skipped && s.assistKg != null && sessions.has(s.sessionId))
+    .sort((a, b) => sessions.get(a.sessionId)!.localeCompare(sessions.get(b.sessionId)!))
+    .pop()
+  return !!last && last.assistKg! <= 0.5 && !(last.packKg && last.packKg > 0)
+}
+
 function warmupPull(b: Builder, ctx: Ctx) {
   const g = ctx.byId['warmup-general']
   if (g) b.straight(g, 1, 0)
@@ -500,6 +512,9 @@ export function generatePlan(focus: Focus, input: EngineInput, recovery: Recover
 
   if (focus === 'maxStrength') {
     const fingers = chooseFingerMax(ctx, b, dl.active)
+    if (scaleSaturated(input)) {
+      b.notes.push('La dernière fois, ta balance est tombée à 0 : tu soulèves tout ton poids, la vraie charge n’est pas mesurée. Mets ton sac lesté (environ 10 kg) sur le dos, debout sur la balance, et indique son poids au début de la séance.')
+    }
     const fingerFactor = dl.active && fingers.id === 'max-nohang' ? DELOAD_FINGER_FACTOR : 1
     const grip = input.profile.pentaGrip?.trim()
     if (grip) b.notes.push(`Prise Penta : ${grip} (la même à chaque séance).`)

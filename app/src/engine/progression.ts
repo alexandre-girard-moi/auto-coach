@@ -257,11 +257,25 @@ function suggestWeightedPullup(ex: Exercise, input: EngineInput, hist: SessionPe
   return { ...s, loadKg: snapped, note }
 }
 
+/**
+ * Added load for a first weighted pull-up session, from the bodyweight max: half the 6-rep
+ * estimate (Epley), so that 4 reps stay well in reserve. 0 up to 10 pull-ups.
+ * 18 pull-ups at 61.6 kg: about +10 kg.
+ */
+export function pullupStartLoad(input: EngineInput): number {
+  const m = effectiveMaxPullups(input)
+  if (m <= 10) return 0
+  const bw = input.profile.bodyweightKg
+  const sixRm = (bw * (1 + m / 30)) / (1 + 6 / 30) - bw
+  return Math.max(0, roundTo(sixRm * 0.5, 2.5))
+}
+
 function suggestWeightedPullupRaw(ex: Exercise, input: EngineInput, hist: SessionPerf[], pain: boolean): Suggestion {
   const inc = input.rules.pullupIncrementKg
   const last = hist[0]
+  const calib = pullupStartLoad(input)
   if (!last) {
-    const start = Math.max(0, roundTo(input.profile.weightedPullupExperienceKg * 0.75, 2.5))
+    const start = Math.max(calib, roundTo(input.profile.weightedPullupExperienceKg * 0.75, 2.5))
     return {
       target: 4,
       loadKg: start,
@@ -298,6 +312,16 @@ function suggestWeightedPullupRaw(ex: Exercise, input: EngineInput, hist: Sessio
     const e = lastResolved(input, z)
     return !!e?.resolvedAt && e.resolvedAt > last.date
   })
+  // Still calibrating: every session so far below the start load estimated from the bodyweight max,
+  // and the last one too easy. Straight to that load, without the weekly cap or the break reset.
+  const easy = sessionFeel(last) === 'easy' || minRir >= 3
+  if (!resolvedSince && easy && !failed && calib > L && hist.every((h) => (mode(h.sets.map((s) => s.loadKg ?? 0)) ?? 0) < calib)) {
+    return {
+      target: ex.targetMin,
+      loadKg: calib,
+      note: `Calibration : ${L} kg était bien trop facile pour tes ${effectiveMaxPullups(input)} tractions, on passe à ${calib} kg.`,
+    }
+  }
   const daysOff = hoursBetween(last.date, input.now) / 24
   if (resolvedSince || daysOff >= BREAK_DAYS) {
     const nl = Math.max(0, roundTo(L * BREAK_LOAD_FACTOR, 1.25))

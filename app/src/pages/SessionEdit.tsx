@@ -30,7 +30,7 @@ export default function SessionEdit() {
   // Finger hangs on the scale: the reading is what was entered; the load is derived from it.
   const onScale = (x: ExerciseSet) => !!EXERCISE_BY_ID[x.exerciseId]?.loadable && EXERCISE_BY_ID[x.exerciseId]?.mode === 'time' && x.exerciseId !== 'weighted-pullup'
   const setReading = (i: number, v: number | undefined) =>
-    upd(i, { assistKg: v, loadKg: v == null || Number.isNaN(v) ? undefined : Math.round((bw - v) * 10) / 10 })
+    upd(i, { assistKg: v, loadKg: v == null || Number.isNaN(v) ? undefined : Math.round((bw + (sets[i].packKg ?? 0) - v) * 10) / 10 })
   const upd = (i: number, patch: Partial<ExerciseSet>) => setSets((xs) => xs.map((x, j) => (j === i ? { ...x, ...patch } : x)))
 
   const save = async () => {

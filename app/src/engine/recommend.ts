@@ -342,7 +342,9 @@ export function recommend(rawInput: EngineInput, forcedFocus?: Focus, opts: Reco
     const r: string[] = ['Entretien des tendons, effort léger.']
     let s = 20 + Math.min(hoursSinceLight === Infinity ? 72 : hoursSinceLight, 72) / 6
     let blocked: string | undefined
-    if (!['available', 'partial'].includes(rec.fingers.status)) blocked = 'doigts encore fatigués'
+    // Light work (30–40 %) the day after a hard climb helps the tendons (Gilmore 2024): only the
+    // first hours after a hard session (fingers unavailable) block it.
+    if (!['available', 'partial', 'fatigued'].includes(rec.fingers.status)) blocked = 'doigts encore fatigués'
     if (rec.fingers.status === 'pain') blocked = 'douleur aux doigts'
     if (hoursSinceLight < input.rules.minHoursBetweenLightFingers) blocked = `moins de ${input.rules.minHoursBetweenLightFingers} h depuis le dernier no-hang`
     if (lightWeek >= input.profile.lightFingersPerWeek) blocked = `déjà ${lightWeek} séances de no-hang cette semaine (limite ${input.profile.lightFingersPerWeek})`

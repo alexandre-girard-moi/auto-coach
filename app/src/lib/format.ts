@@ -95,8 +95,14 @@ export function describeStep(step: WorkoutStep, bodyweight: number, plates?: num
     speech += `, haltère ${d.replace(/[()]/g, '').replace(/\./g, ',')}`
   } else if (step.loadKg != null) {
     const scale = Math.round((bodyweight - step.loadKg) * 10) / 10
-    target += ` · charge ${step.loadKg} kg (balance ≈ ${scale} kg)`
-    speech += `, balance à ${String(scale).replace('.', ',')} kilos`
+    if (scale < 2) {
+      // More than the bodyweight: the scale cannot show it without a weighted backpack.
+      target += ` · charge ${step.loadKg} kg (plus que ton poids : mets le sac lesté)`
+      speech += ', plus que ton poids : mets le sac lesté'
+    } else {
+      target += ` · charge ${step.loadKg} kg (balance ≈ ${scale} kg)`
+      speech += `, balance à ${String(scale).replace('.', ',')} kilos`
+    }
   }
   if (step.levelLabel) speech += `. Version : ${step.levelLabel}`
   if (step.variant) {

@@ -33,7 +33,11 @@ export default function Workout() {
   const history = useLiveQuery(async () => {
     const sets = await db.sets.toArray()
     const lastReading: Record<string, number> = {}
-    for (const s of sets) if (s.assistKg != null) lastReading[`${s.exerciseId}|${s.variant ?? ''}`] = s.assistKg
+    let lastPack: number | undefined
+    for (const s of sets) {
+      if (s.assistKg != null) lastReading[`${s.exerciseId}|${s.variant ?? ''}`] = s.assistKg
+      if (s.assistKg != null) lastPack = s.packKg
+    }
     // Weight for the loads: 7-day mean of the morning weigh-ins (daily weight varies by about 1 kg),
     // else the latest session weigh-in.
     const mean7 = average7(weighIns(await db.wellness.toArray()), new Date())
@@ -41,6 +45,7 @@ export default function Workout() {
     return {
       known: new Set(sets.map((s) => s.exerciseId)),
       lastReading,
+      lastPack,
       mean7,
       lastWeight: lastSession?.bodyweightKg,
     }
@@ -77,6 +82,8 @@ export default function Workout() {
   const fingerScale = profile.equipment.includes('scale') && steps.some((s) => s.kind === 'work' && EXERCISE_BY_ID[s.exerciseId]?.loadable && s.mode === 'time')
   const bw = aw.bodyweightKg ?? history!.mean7 ?? history!.lastWeight ?? profile.bodyweightKg
   const setBw = (v: number) => update((w) => ({ ...w, bodyweightKg: Math.round(v * 10) / 10 }))
+  const pack = aw.packKg ?? history!.lastPack ?? 0
+  const setPack = (v: number) => update((w) => ({ ...w, packKg: Math.max(0, Math.round(v * 10) / 10) }))
 
   if (!started) {
     return (
@@ -108,6 +115,7 @@ export default function Workout() {
             )}
           </div>
         )}
+        {fingerScale && profile.equipment.includes('weights') && <PackControl pack={pack} setPack={setPack} />}
         <div className="info">
           Mode mains libres : le minuteur enchaîne tout seul, une voix annonce chaque exercice. Pour les séries en
           répétitions, appuie juste sur « Série faite ». Pose ton téléphone, monte le son.
@@ -132,7 +140,7 @@ export default function Workout() {
     )
   }
 
-  return <Player aw={aw} profile={profile} known={known} lastReading={history!.lastReading} update={update} onFinish={() => setFinishing(true)} />
+  return <Player aw={aw} profile={profile} known={known} lastReading={history!.lastReading} lastPack={history!.lastPack} update={update} onFinish={() => setFinishing(true)} />
 }
 
 /** Main strength set in reps whose reps-in-reserve drive the load progression. */
@@ -154,11 +162,28 @@ function nextWork(aw: ActiveWorkout, from: number) {
   return -1
 }
 
+/** Weighted backpack worn on the scale, for finger pulls above the bodyweight. */
+function PackControl({ pack, setPack }: { pack: number; setPack: (v: number) => void }) {
+  return (
+    <div className="card">
+      <div className="small">
+        <b>Sac lesté sur le dos</b> : seulement si la balance tombe à 0 (tu soulèves tout ton poids). Pèse le sac avec ses disques. Charge doigts = poids + sac − lecture.
+      </div>
+      <div className="stepper">
+        <button onClick={() => setPack(pack - 1)}>−1</button>
+        <div className="val">{pack ? fmtWeight(pack) : 'aucun'}</div>
+        <button onClick={() => setPack(pack + 1)}>+1</button>
+      </div>
+    </div>
+  )
+}
+
 function Player({
   aw,
   profile,
   known,
   lastReading,
+  lastPack,
   update,
   onFinish,
 }: {
@@ -166,12 +191,17 @@ function Player({
   profile: UserProfile
   known: Set<string>
   lastReading: Record<string, number>
+  lastPack?: number
   update: (fn: (w: ActiveWorkout) => ActiveWorkout) => void
   onFinish: () => void
 }) {
   const step = effectiveStep(aw, aw.idx)
   // Bodyweight of the day when weighed, else the profile's.
   const bw = aw.bodyweightKg ?? profile.bodyweightKg
+  const pack = aw.packKg ?? lastPack ?? 0
+  const setPack = (v: number) => update((w) => ({ ...w, packKg: Math.max(0, Math.round(v * 10) / 10) }))
+  // Everything standing on the scale: the finger load is this minus the reading.
+  const scaleBw = bw + pack
   // Records announced when they happen (best before this session).
   const engineInput = useEngineInput()
   const bestPull = useMemo(() => (engineInput ? Math.max(-Infinity, ...engineInput.sets.filter((s) => s.exerciseId === 'weighted-pullup' && !s.skipped).map((s) => pullE1RM(bw, [s]))) : -Infinity), [engineInput, bw])
@@ -232,7 +262,7 @@ function Player({
       const upcoming = ni >= 0 ? aw.plan.steps[ni] : null
       setShowHow(false)
       setRestHow(upcoming?.kind === 'work' && isNew(upcoming.exerciseId, upcoming.setNumber))
-      const n = ni >= 0 ? describeStep(effectiveStep(aw, ni), bw, profile.plates, profile.dumbbellBarKg) : null
+      const n = ni >= 0 ? describeStep(effectiveStep(aw, ni), scaleBw, profile.plates, profile.dumbbellBarKg) : null
       const nStep = ni >= 0 ? aw.plan.steps[ni] : null
       const isFiller = nStep?.kind === 'work' && nStep.filler
       say(
@@ -250,7 +280,7 @@ function Player({
       setReps(step.target)
       setAssist('')
       setPendingRir(null)
-      const d = describeStep(step, bw, profile.plates, profile.dumbbellBarKg)
+      const d = describeStep(step, scaleBw, profile.plates, profile.dumbbellBarKg)
       const cues = fresh ? EXERCISE_BY_ID[step.exerciseId]?.cues.slice(0, 2) ?? [] : []
       say([fresh ? 'Nouvel exercice : ' + d.speech : d.speech, ...cues].join('. '))
       const ready = fresh ? READY_NEW_SEC : READY_SEC
@@ -282,9 +312,9 @@ function Player({
     if (step.kind === 'rest') {
       const left = Math.max(0, Math.round(((restEnd ?? Date.now()) - Date.now()) / 1000))
       const ni = nextWork(aw, aw.idx + 1)
-      say(`Repos, encore ${left} secondes.${ni >= 0 ? ` Ensuite : ${describeStep(effectiveStep(aw, ni), bw, profile.plates, profile.dumbbellBarKg).title}.` : ''}`, true)
+      say(`Repos, encore ${left} secondes.${ni >= 0 ? ` Ensuite : ${describeStep(effectiveStep(aw, ni), scaleBw, profile.plates, profile.dumbbellBarKg).title}.` : ''}`, true)
     } else {
-      say(describeStep(step, bw, profile.plates, profile.dumbbellBarKg).speech, true)
+      say(describeStep(step, scaleBw, profile.plates, profile.dumbbellBarKg).speech, true)
     }
   }
   useEffect(
@@ -318,7 +348,10 @@ function Player({
     (extra: Partial<ActiveWorkout['logs'][number]> = {}) => {
       if (step.kind !== 'work') return undefined
       const assistKg = assist !== '' ? Number(assist.replace(',', '.')) : undefined
-      const fingerLoad = assistKg != null && !Number.isNaN(assistKg) ? Math.round((bw - assistKg) * 10) / 10 : undefined
+      const ex = EXERCISE_BY_ID[step.exerciseId]
+      const onScale = !!ex?.loadable && ex.mode === 'time'
+      const packKg = onScale && pack > 0 ? pack : undefined
+      const fingerLoad = assistKg != null && !Number.isNaN(assistKg) ? Math.round((bw + (packKg ?? 0) - assistKg) * 10) / 10 : undefined
       return {
         exerciseId: step.exerciseId,
         setNumber: step.setNumber,
@@ -326,6 +359,7 @@ function Player({
         durationSec: step.mode === 'time' ? step.target : undefined,
         loadKg: step.exerciseId === 'weighted-pullup' || EXERCISE_BY_ID[step.exerciseId]?.dumbbell ? step.loadKg : fingerLoad ?? undefined,
         assistKg,
+        packKg,
         variant: step.variant,
         level: step.level,
         plannedSets: step.setNumber > 0 ? step.totalSets : undefined,
@@ -333,7 +367,7 @@ function Player({
         ...extra,
       }
     },
-    [step, reps, assist, bw, pendingRir],
+    [step, reps, assist, bw, pack, pendingRir],
   )
 
   // --- rest countdown ---
@@ -344,7 +378,7 @@ function Player({
     if (cued.current.idx !== aw.idx) cued.current = { idx: aw.idx }
     if (left <= 10 && left > 3 && !cued.current.ten && step.sec > 25 && ni >= 0) {
       cued.current.ten = true
-      say(`Dans 10 secondes : ${describeStep(effectiveStep(aw, ni), bw, profile.plates, profile.dumbbellBarKg).speech}`)
+      say(`Dans 10 secondes : ${describeStep(effectiveStep(aw, ni), scaleBw, profile.plates, profile.dumbbellBarKg).speech}`)
     }
     if (left <= 3 && left > 0 && Math.abs(left - Math.round(left)) < 0.11) bip(660, 120)
     if (left <= 0) {
@@ -475,13 +509,13 @@ function Player({
       logs[scaleIdx] = {
         ...logs[scaleIdx],
         assistKg: ok ? kg : undefined,
-        loadKg: ok ? Math.round((bw - kg) * 10) / 10 : undefined,
+        loadKg: ok ? Math.round((bw + (logs[scaleIdx].packKg ?? 0) - kg) * 10) / 10 : undefined,
       }
       return { ...w, logs }
     })
     const l = aw.logs[scaleIdx]
     if (ok && l && engineInput) {
-      const load = Math.round((bw - kg) * 10) / 10
+      const load = Math.round((bw + (l.packKg ?? 0) - kg) * 10) / 10
       const best = bestFingerLoad(engineInput, l.exerciseId, l.variant)
       if (best > 0 && load > best) sayRecord(`f|${l.exerciseId}|${l.variant ?? ''}`, `Record doigts : ${String(load).replace('.', ',')} kilos`)
     }
@@ -495,7 +529,7 @@ function Player({
     const prev = aw.logs.slice(0, scaleIdx).reverse().find((l) => same(l) && l.assistKg != null)
     if (prev) return prev.assistKg!
     const planned = aw.plan.steps.find((s) => s.kind === 'work' && same(s) && s.setNumber === scaleLog.setNumber)
-    if (planned?.kind === 'work' && planned.loadKg != null) return Math.max(0, Math.round((bw - planned.loadKg) * 2) / 2)
+    if (planned?.kind === 'work' && planned.loadKg != null) return Math.max(0, Math.round((bw + (scaleLog.packKg ?? 0) - planned.loadKg) * 2) / 2)
     return lastReading[`${scaleLog.exerciseId}|${v}`] ?? Math.round(bw / 2)
   })()
   const setScaleNum = (kg: number) => {
@@ -517,7 +551,7 @@ function Player({
 
   const remainingSec = planSeconds(aw.plan.steps.slice(aw.idx), EXERCISE_BY_ID)
   const ni = nextWork(aw, aw.idx + (step.kind === 'rest' ? 1 : 1))
-  const nextDesc = ni >= 0 ? describeStep(effectiveStep(aw, ni), bw, profile.plates, profile.dumbbellBarKg) : null
+  const nextDesc = ni >= 0 ? describeStep(effectiveStep(aw, ni), scaleBw, profile.plates, profile.dumbbellBarKg) : null
   const nextIsFiller = ni >= 0 && aw.plan.steps[ni].kind === 'work' && (aw.plan.steps[ni] as { filler?: boolean }).filler
 
   // "J'ai mal": the zone is recorded, remaining steps loading it are removed.
@@ -544,7 +578,7 @@ function Player({
     })
   }
 
-  const d = step.kind === 'work' ? describeStep(step, bw, profile.plates, profile.dumbbellBarKg) : null
+  const d = step.kind === 'work' ? describeStep(step, scaleBw, profile.plates, profile.dumbbellBarKg) : null
   const pausedLeft = paused != null ? paused / 1000 : null
 
   return (
@@ -601,6 +635,12 @@ function Player({
                 />
               </label>
               {scaleLog.loadKg != null && <div className="small">= {String(scaleLog.loadKg).replace('.', ',')} kg tirés avec les doigts</div>}
+              {scaleLog.assistKg != null && scaleLog.assistKg <= 0.5 && (
+                <div className="warn small">
+                  Balance à 0 : tu soulèves tout ton poids, ta vraie charge est plus haute. {profile.equipment.includes('weights') ? 'Mets le sac lesté sur le dos pour les séries suivantes et indique son poids :' : 'Avec un sac lesté sur le dos, l’app pourrait la mesurer (coche « Poids » dans Réglages).'}
+                </div>
+              )}
+              {scaleLog.assistKg != null && scaleLog.assistKg <= 0.5 && profile.equipment.includes('weights') && <PackControl pack={pack} setPack={setPack} />}
             </div>
           )}
           {nextDesc && (
@@ -675,7 +715,7 @@ function Player({
               {ex?.loadable && (
                 <label className="field">
                   <span>
-                    Balance sous les pieds (kg) – optionnel{step.loadKg != null && `, cible ≈ ${Math.round((bw - step.loadKg) * 10) / 10} kg`}
+                    Balance sous les pieds (kg) – optionnel{step.loadKg != null && `, cible ≈ ${Math.max(0, Math.round((scaleBw - step.loadKg) * 10) / 10)} kg`}
                   </span>
                   <input inputMode="decimal" value={assist} onChange={(e) => setAssist(e.target.value)} placeholder="ex. 42" />
                 </label>
@@ -774,7 +814,7 @@ function Summary({ aw, profile, onSaved, onBack }: { aw: ActiveWorkout; profile:
   const finalLogs = () =>
     aw.logs.map((l, i) => {
       const v = testScale[i] != null && testScale[i] !== '' ? Number(testScale[i].replace(',', '.')) : NaN
-      const withScale = Number.isNaN(v) ? l : { ...l, assistKg: v, loadKg: Math.round((bw - v) * 10) / 10 }
+      const withScale = Number.isNaN(v) ? l : { ...l, assistKg: v, loadKg: Math.round((bw + (l.packKg ?? 0) - v) * 10) / 10 }
       return i === lastRirIdx && lastRir != null ? { ...withScale, rir: lastRir } : withScale
     })
   // "Today's gains", from the data entered in this session only.

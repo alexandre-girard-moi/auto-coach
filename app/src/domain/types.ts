@@ -203,6 +203,8 @@ export interface ExerciseSet {
   durationSec?: number
   loadKg?: number // lest ajouté (tractions) ou charge estimée doigts
   assistKg?: number // no-hang : lecture balance sous les pieds
+  /** No-hang: weighted backpack worn on the scale (load = bodyweight + pack − reading). */
+  packKg?: number
   rir?: number
   rpe?: number
   restSec?: number

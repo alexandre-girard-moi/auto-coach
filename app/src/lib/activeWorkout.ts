@@ -10,7 +10,7 @@ export interface ActiveWorkout {
   loadOverride: Record<string, number>
   /** Bodyweight weighed at the start (finger loads = bodyweight − scale reading). */
   bodyweightKg?: number
-  /** Weighted backpack worn on the scale for the finger sets, when the bodyweight is not enough. */
+  /** Weight on the belt for the finger sets on the scale, when the bodyweight is not enough. */
   packKg?: number
   /**
    * Timer state of the current step (absolute timestamps), so a reload or the phone

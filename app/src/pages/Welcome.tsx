@@ -10,7 +10,7 @@ const EQUIPMENT: { id: Equipment; label: string }[] = [
   { id: 'pullupBar', label: 'Barre de traction' },
   { id: 'penta', label: 'YY Vertical Penta' },
   { id: 'pentaHang', label: 'Penta suspendu (tractions aux poignées)' },
-  { id: 'weights', label: 'Lest (sac + poids)' },
+  { id: 'weights', label: 'Lest (ceinture ou sac + disques)' },
   { id: 'band', label: 'Élastique' },
   { id: 'gripRing', label: 'Anneau de préhension' },
 ]

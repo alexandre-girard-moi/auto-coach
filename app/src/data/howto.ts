@@ -46,14 +46,14 @@ export const HOWTO: Record<string, HowTo> = {
     video: 'pull up progression negatives band assisted',
   },
   'weighted-pullup': {
-    setup: 'Sac à dos lesté bien serré sur le dos (ou ceinture). Prise en pronation (paumes vers l’avant), largeur d’épaules.',
+    setup: 'Disques à la ceinture de lest (ou sac à dos bien serré). Prise en pronation (paumes vers l’avant), largeur d’épaules.',
     steps: [
       'Départ bras tendus, épaules engagées (légèrement tirées vers le bas).',
       'Tire jusqu’à ce que le menton passe la barre, poitrine vers la barre.',
       'Redescends en contrôle (~2 s) jusqu’aux bras tendus.',
       'Arrête la série quand il te reste 1–2 reps en réserve : jamais d’échec.',
     ],
-    mistakes: ['Se balancer / donner un coup de jambes', 'Demi-amplitude', 'Sac qui ballotte (serre les sangles)'],
+    mistakes: ['Se balancer / donner un coup de jambes', 'Demi-amplitude', 'Lest qui ballotte (chaîne courte, sangles serrées)'],
     video: 'weighted pull up technique',
   },
   'max-nohang': {
@@ -218,7 +218,7 @@ export const HOWTO: Record<string, HowTo> = {
     steps: ['Descends la poitrine près du sol, coudes à ~45° du corps.', 'Pousse pour remonter bras tendus.', 'Garde 2 reps en réserve.'],
     mistakes: ['Bassin qui s’affaisse', 'Coudes à 90° du corps'],
     easier: 'Mains surélevées (table, banc).',
-    harder: 'Pieds surélevés ou sac lesté.',
+    harder: 'Pieds surélevés ou disque sur le dos.',
     video: 'perfect push up form',
   },
   'pike-pushup': {

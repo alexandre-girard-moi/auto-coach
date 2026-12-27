@@ -61,7 +61,7 @@ export const EXERCISES: Exercise[] = [
     name: 'Tractions lestées',
     category: 'maxStrength',
     tags: ['force', 'tirage'],
-    description: 'Tractions strictes avec sac lesté. Force maximale de tirage.',
+    description: 'Tractions strictes lestées (ceinture ou sac). Force maximale de tirage.',
     cues: [
       'Départ bras tendus, épaules engagées',
       'Menton au-dessus de la barre',
@@ -528,7 +528,7 @@ export const EXERCISES: Exercise[] = [
     rir: 2,
     fillerOk: true,
     workSec: 30,
-    levels: ['Mains surélevées (table, banc)', 'Classique', 'Pieds surélevés', 'Lesté (sac à dos)'],
+    levels: ['Mains surélevées (table, banc)', 'Classique', 'Pieds surélevés', 'Lesté (disque sur le dos)'],
     startLevel: 1,
   },
   {

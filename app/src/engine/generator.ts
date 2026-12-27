@@ -513,7 +513,7 @@ export function generatePlan(focus: Focus, input: EngineInput, recovery: Recover
   if (focus === 'maxStrength') {
     const fingers = chooseFingerMax(ctx, b, dl.active)
     if (scaleSaturated(input)) {
-      b.notes.push('La dernière fois, ta balance est tombée à 0 : tu soulèves tout ton poids, la vraie charge n’est pas mesurée. Mets ton sac lesté (environ 10 kg) sur le dos, debout sur la balance, et indique son poids au début de la séance.')
+      b.notes.push('La dernière fois, ta balance est tombée à 0 : tu soulèves tout ton poids, la vraie charge n’est pas mesurée. Accroche environ 10 kg à ta ceinture, debout sur la balance : l’app les compte (réglable au début de la séance).')
     }
     const fingerFactor = dl.active && fingers.id === 'max-nohang' ? DELOAD_FINGER_FACTOR : 1
     const grip = input.profile.pentaGrip?.trim()

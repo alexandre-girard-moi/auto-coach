@@ -97,8 +97,8 @@ export function describeStep(step: WorkoutStep, bodyweight: number, plates?: num
     const scale = Math.round((bodyweight - step.loadKg) * 10) / 10
     if (scale < 2) {
       // More than the bodyweight: the scale cannot show it without a weighted backpack.
-      target += ` · charge ${step.loadKg} kg (plus que ton poids : mets le sac lesté)`
-      speech += ', plus que ton poids : mets le sac lesté'
+      target += ` · charge ${step.loadKg} kg (plus que ton poids : lest à la ceinture)`
+      speech += ', plus que ton poids : lest à la ceinture'
     } else {
       target += ` · charge ${step.loadKg} kg (balance ≈ ${scale} kg)`
       speech += `, balance à ${String(scale).replace('.', ',')} kilos`

@@ -42,13 +42,13 @@ describe('scale reading at 0: weighted backpack', () => {
     const sets: ExerciseSet[] = [{ sessionId: 1, exerciseId: 'max-nohang', setNumber: 1, durationSec: 10, assistKg: 0, loadKg: 61.2, variant: '4 doigts semi-arqué' }]
     const i = input({ sessions: [train(1, 4)], sets })
     const plan = generatePlan('maxStrength', i, computeRecovery(i)).plan!
-    expect(plan.notes.join(' ')).toMatch(/sac lesté/)
+    expect(plan.notes.join(' ')).toMatch(/ceinture/)
     const withPack = input({ sessions: [train(1, 4)], sets: [{ ...sets[0], packKg: 10, assistKg: 6, loadKg: 65.2 }] })
-    expect(generatePlan('maxStrength', withPack, computeRecovery(withPack)).plan!.notes.join(' ')).not.toMatch(/sac lesté/)
+    expect(generatePlan('maxStrength', withPack, computeRecovery(withPack)).plan!.notes.join(' ')).not.toMatch(/ceinture/)
   })
   it('a target above the bodyweight says to wear the backpack, with it the reading is shown', () => {
     const step = { kind: 'work' as const, exerciseId: 'max-nohang', setNumber: 1, totalSets: 3, mode: 'time' as const, target: 10, loadKg: 63 }
-    expect(describeStep(step, 61).target).toMatch(/mets le sac lesté/)
+    expect(describeStep(step, 61).target).toMatch(/lest à la ceinture/)
     expect(describeStep(step, 71).target).toMatch(/balance ≈ 8 kg/)
   })
 })

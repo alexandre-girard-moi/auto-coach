@@ -13,6 +13,7 @@ import { loadClimb, resumeClimbAfterHangs } from '../lib/activeClimb'
 import { beep, keepAwake, onVisible, speak, unlockAudio, vibrate } from '../lib/audio'
 import { planSeconds, READY_SEC } from '../engine/generator'
 import { describeStep, fmtClock, fmtKg, fmtWeight, fmtDumbbell } from '../lib/format'
+import { achievableLoads, fmtPlates, plateCombo, snapToList } from '../engine/plates'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { useEngineInput } from '../hooks/useEngine'
 import { bestFingerLoad, pullE1RM, sessionGains } from '../engine/gains'
@@ -33,10 +34,17 @@ export default function Workout() {
   const history = useLiveQuery(async () => {
     const sets = await db.sets.toArray()
     const lastReading: Record<string, number> = {}
+    // Weight on the belt: the last one used, or about 10 kg after a reading at 0 without it.
     let lastPack: number | undefined
     for (const s of sets) {
-      if (s.assistKg != null) lastReading[`${s.exerciseId}|${s.variant ?? ''}`] = s.assistKg
-      if (s.assistKg != null) lastPack = s.packKg
+      if (s.assistKg == null) continue
+      lastReading[`${s.exerciseId}|${s.variant ?? ''}`] = s.assistKg
+      lastPack = s.packKg ?? (s.assistKg <= 0.5 ? -1 : undefined)
+    }
+    if (lastPack === -1) {
+      const p = await getProfile()
+      const loads = p.equipment.includes('weights') ? achievableLoads(p.plates ?? []).filter((x) => x > 0) : []
+      lastPack = loads.length ? snapToList(10, loads) : undefined
     }
     // Weight for the loads: 7-day mean of the morning weigh-ins (daily weight varies by about 1 kg),
     // else the latest session weigh-in.
@@ -115,7 +123,7 @@ export default function Workout() {
             )}
           </div>
         )}
-        {fingerScale && profile.equipment.includes('weights') && <PackControl pack={pack} setPack={setPack} />}
+        {fingerScale && profile.equipment.includes('weights') && <PackControl pack={pack} setPack={setPack} plates={profile.plates} />}
         <div className="info">
           Mode mains libres : le minuteur enchaîne tout seul, une voix annonce chaque exercice. Pour les séries en
           répétitions, appuie juste sur « Série faite ». Pose ton téléphone, monte le son.
@@ -163,16 +171,21 @@ function nextWork(aw: ActiveWorkout, from: number) {
 }
 
 /** Weighted backpack worn on the scale, for finger pulls above the bodyweight. */
-function PackControl({ pack, setPack }: { pack: number; setPack: (v: number) => void }) {
+function PackControl({ pack, setPack, plates }: { pack: number; setPack: (v: number) => void; plates?: number[] }) {
+  // Steps through what the plates can build; ±1 kg without a plate list.
+  const loads = plates?.length ? achievableLoads(plates) : undefined
+  const down = loads ? [...loads].reverse().find((x) => x < pack - 1e-9) ?? 0 : pack - 1
+  const up = loads ? loads.find((x) => x > pack + 1e-9) ?? pack : pack + 1
+  const combo = plateCombo(pack, plates)
   return (
     <div className="card">
       <div className="small">
-        <b>Sac lesté sur le dos</b> : seulement si la balance tombe à 0 (tu soulèves tout ton poids). Pèse le sac avec ses disques. Charge doigts = poids + sac − lecture.
+        <b>Ceinture lestée</b> : seulement si la balance tombe à 0 (tu soulèves tout ton poids). Accroche les disques à ta ceinture, debout sur la balance. Charge doigts = poids + disques − lecture.
       </div>
       <div className="stepper">
-        <button onClick={() => setPack(pack - 1)}>−1</button>
-        <div className="val">{pack ? fmtWeight(pack) : 'aucun'}</div>
-        <button onClick={() => setPack(pack + 1)}>+1</button>
+        <button onClick={() => setPack(down)}>−</button>
+        <div className="val">{pack ? `${fmtWeight(pack)}${combo && combo.length > 1 ? ` (${fmtPlates(combo)})` : ''}` : 'rien'}</div>
+        <button onClick={() => setPack(up)}>+</button>
       </div>
     </div>
   )
@@ -637,10 +650,10 @@ function Player({
               {scaleLog.loadKg != null && <div className="small">= {String(scaleLog.loadKg).replace('.', ',')} kg tirés avec les doigts</div>}
               {scaleLog.assistKg != null && scaleLog.assistKg <= 0.5 && (
                 <div className="warn small">
-                  Balance à 0 : tu soulèves tout ton poids, ta vraie charge est plus haute. {profile.equipment.includes('weights') ? 'Mets le sac lesté sur le dos pour les séries suivantes et indique son poids :' : 'Avec un sac lesté sur le dos, l’app pourrait la mesurer (coche « Poids » dans Réglages).'}
+                  Balance à 0 : tu soulèves tout ton poids, ta vraie charge est plus haute. {profile.equipment.includes('weights') ? 'Accroche des disques à ta ceinture pour les séries suivantes et indique leur poids :' : 'Avec du lest à la ceinture, l’app pourrait la mesurer (coche « Lest » dans Réglages).'}
                 </div>
               )}
-              {scaleLog.assistKg != null && scaleLog.assistKg <= 0.5 && profile.equipment.includes('weights') && <PackControl pack={pack} setPack={setPack} />}
+              {scaleLog.assistKg != null && scaleLog.assistKg <= 0.5 && profile.equipment.includes('weights') && <PackControl pack={pack} setPack={setPack} plates={profile.plates} />}
             </div>
           )}
           {nextDesc && (

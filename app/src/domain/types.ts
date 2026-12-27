@@ -38,7 +38,7 @@ export type Equipment =
   | 'pullupBar'
   | 'penta'
   | 'pentaHang' // Penta suspendu à une corde : poignées utilisables pour les tractions
-  | 'weights' // sac à dos + poids
+  | 'weights' // ceinture ou sac + disques
   | 'band' // élastique
   | 'gripRing'
   | 'scale' // balance (mesure assistance no-hang)
@@ -203,7 +203,7 @@ export interface ExerciseSet {
   durationSec?: number
   loadKg?: number // lest ajouté (tractions) ou charge estimée doigts
   assistKg?: number // no-hang : lecture balance sous les pieds
-  /** No-hang: weighted backpack worn on the scale (load = bodyweight + pack − reading). */
+  /** No-hang: weight on the belt, standing on the scale (load = bodyweight + pack − reading). */
   packKg?: number
   rir?: number
   rpe?: number

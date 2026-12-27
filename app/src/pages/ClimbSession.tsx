@@ -2,8 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { db } from '../db/db'
 import { scaleById, type GradeLevel } from '../data/grades'
-import type { ClimbPlanType, PainReport, UserProfile } from '../domain/types'
-import { chooseClimbType, climbGuide, restAfter, openProjects, PLAN_LABEL, PLAN_TO_SESSION_TYPE, summarizeBlocs } from '../engine/climbing'
+import type { BoulderOrigin, ClimbPlanType, PainReport, UserProfile } from '../domain/types'
+import { chooseClimbType, climbGuide, defaultOrigin, ORIGIN_LABEL, originAdvice, restAfter, openProjects, PLAN_LABEL, PLAN_TO_SESSION_TYPE, summarizeBlocs } from '../engine/climbing'
 import { deloadStatus } from '../engine/periodization'
 import { dayKey } from '../engine/context'
 import { computeRecovery } from '../engine/recovery'
@@ -114,7 +114,11 @@ function ClimbPlayer({ climb, update, profile }: { climb: ActiveClimb; update: (
   const [offer, setOffer] = useState<WorkoutPlan | null>(null)
   // Lock-screen notification: shown while the page is hidden, buttons queued by the service worker.
   const [hidden, setHidden] = useState(() => typeof document !== 'undefined' && document.visibilityState === 'hidden')
-  const lockCtx = useRef<{ restFor: (level: string, flash: boolean) => number; targets: { id: string; label: string }[] }>({ restFor: () => 180, targets: [] })
+  const lockCtx = useRef<{ restFor: (level: string, flash: boolean) => number; originFor: (level: string) => BoulderOrigin; targets: { id: string; label: string }[] }>({
+    restFor: () => 180,
+    originFor: () => 'new',
+    targets: [],
+  })
   const alertNext = useRef<number | undefined>(undefined)
   useEffect(() => {
     const h = () => setHidden(document.visibilityState === 'hidden')
@@ -125,9 +129,9 @@ function ClimbPlayer({ climb, update, profile }: { climb: ActiveClimb; update: (
     const drain = () =>
       void drainLockEvents().then((evs) => {
         if (!evs.length) return
-        const { restFor } = lockCtx.current
+        const { restFor, originFor } = lockCtx.current
         update((c) =>
-          evs.reduce((acc, ev) => (ev.kind === 'attempt' ? applyAttempt(acc, ev.sent, ev.at, restFor) : applyNewBloc(acc, ev.level)), c),
+          evs.reduce((acc, ev) => (ev.kind === 'attempt' ? applyAttempt(acc, ev.sent, ev.at, restFor) : applyNewBloc(acc, ev.level, undefined, originFor(ev.level))), c),
         )
       })
     drain()
@@ -230,14 +234,16 @@ function ClimbPlayer({ climb, update, profile }: { climb: ActiveClimb; update: (
   // technique keep their short rests.
   const topIdx = climb.type === 'volume' ? Math.max(...targetLevels.map((l) => scale.levels.indexOf(l))) : Infinity
   const restFor = (level: string, flash: boolean) => restAfter(restSec, hardPart, scale.levels.findIndex((l) => l.id === level), topIdx, flash)
-  lockCtx.current = { restFor, targets: targetLevels.map((l) => ({ id: l.id, label: l.label })) }
+  // Advised kind of boulder (new / already tried / already sent) for a level: preselected, changeable.
+  const originFor = (level: string) => defaultOrigin(climb.type, hardPart, scale.levels.findIndex((l) => l.id === level), topIdx)
+  lockCtx.current = { restFor, originFor, targets: targetLevels.map((l) => ({ id: l.id, label: l.label })) }
 
   const startRest = (sec: number) => {
     say(`Repos ${sec >= 120 ? `${Math.round(sec / 60)} minutes` : `${sec} secondes`}`)
     return Date.now() + sec * 1000
   }
-  const newBloc = (level: string, lab?: string) => {
-    update((c) => applyNewBloc(c, level, lab))
+  const newBloc = (level: string, lab?: string, origin?: BoulderOrigin) => {
+    update((c) => applyNewBloc(c, level, lab, origin ?? originFor(level)))
     setLabel('')
   }
   const attempt = (sent: boolean) => {
@@ -431,6 +437,17 @@ function ClimbPlayer({ climb, update, profile }: { climb: ActiveClimb; update: (
             <div className="muted small">Bloc en cours</div>
             <div style={{ margin: '6px 0' }}><LevelChip level={curLevel} big />{cur.label && <b style={{ marginLeft: 8 }}>{cur.label}</b>}</div>
             <div>{cur.attempts} essai{cur.attempts > 1 ? 's' : ''}</div>
+            <div className="chips" style={{ justifyContent: 'center', marginTop: 4 }}>
+              {(['new', 'project', 'repeat'] as BoulderOrigin[]).map((o) => (
+                <button
+                  key={o}
+                  className={`chip small ${(cur.origin ?? 'new') === o ? 'on' : ''}`}
+                  onClick={() => update((c) => ({ ...c, blocs: c.blocs.map((b, i) => (i === c.current ? { ...b, origin: o } : b)) }))}
+                >
+                  {ORIGIN_LABEL[o]}
+                </button>
+              ))}
+            </div>
             {cur.attempts >= attemptsPerBoulder && (
               <div className="warn small" style={{ marginTop: 6 }}>
                 {cur.attempts} essais sans réussite : change de bloc{hardPart ? (cur.label ? ' (il reste dans tes projets)' : ' (donne-lui un nom pour le garder en projet)') : ''}.
@@ -452,6 +469,7 @@ function ClimbPlayer({ climb, update, profile }: { climb: ActiveClimb; update: (
         ) : (
           <div className="card">
             <div className="small"><b>Prochain bloc :</b> touche sa couleur{hardPart ? ' (cibles en premier)' : ''}</div>
+            <div className="muted small">{originAdvice(climb.type, hardPart, targetLevels, scale.id === 'font')}</div>
             <div className="chips" style={{ marginTop: 6 }}>
               {targetLevels.map((l) => <LevelChip key={l.id} level={l} big onClick={() => newBloc(l.id, label)} />)}
             </div>
@@ -469,7 +487,7 @@ function ClimbPlayer({ climb, update, profile }: { climb: ActiveClimb; update: (
                 <div className="small" style={{ marginTop: 8 }}><b>Tes projets</b></div>
                 <div className="chips">
                   {projects.slice(0, 6).map((p) => (
-                    <button key={p.label + p.level} className="chip" onClick={() => newBloc(p.level, p.label)}>
+                    <button key={p.label + p.level} className="chip" onClick={() => newBloc(p.level, p.label, 'project')}>
                       {p.label} · {scale.levels.find((l) => l.id === p.level)?.label} · {p.attempts} essais
                     </button>
                   ))}
@@ -545,6 +563,11 @@ function ClimbSummary({ climb, onBack }: { climb: ActiveClimb; onBack: () => voi
       <div className="card">
         <b>{PLAN_LABEL[climb.type]}</b> · {stats.sends} bloc{stats.sends > 1 ? 's' : ''} réussi{stats.sends > 1 ? 's' : ''} sur {climb.blocs.length} · {stats.attempts} essais
         <div className="small">Plus dur réussi : {lbl(stats.hardestSent)}</div>
+        {stats.sends > 0 && (
+          <div className="small">
+            Réussis : {stats.newSends} nouveau{stats.newSends > 1 ? 'x' : ''} · {stats.projectSends} projet{stats.projectSends > 1 ? 's' : ''} · {stats.repeats} déjà réussi{stats.repeats > 1 ? 's' : ''} avant
+          </div>
+        )}
       </div>
       <button onClick={onBack}>← Revenir aux blocs</button>
       <label className="field">

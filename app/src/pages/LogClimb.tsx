@@ -4,7 +4,9 @@ import { useLiveQuery } from 'dexie-react-hooks'
 import { db, deleteSession, getProfile } from '../db/db'
 import { scaleById } from '../data/grades'
 import { LevelChip } from './ClimbSession'
-import type { ActivitySession, ClimbingSessionType, PainReport } from '../domain/types'
+import type { ActivitySession, BoulderLog, ClimbingSessionType, PainReport } from '../domain/types'
+import { BlocEditor } from '../components/BlocEditor'
+import { summarizeBlocs } from '../engine/climbing'
 import { dayKey } from '../engine/context'
 import { ChipPicker, PainPicker, range } from '../components/Form'
 import { buildClimbSession } from '../lib/climbLog'
@@ -37,6 +39,7 @@ export default function LogClimb() {
   const [fatigue, setFatigue] = useState(3)
   const [pain, setPain] = useState<PainReport[]>([])
   const [notes, setNotes] = useState('')
+  const [blocs, setBlocs] = useState<BoulderLog[]>([])
 
   useEffect(() => {
     if (!id) return
@@ -57,13 +60,14 @@ export default function LogClimb() {
         setSends(s.climbing.sends ?? '')
         setFingerFeel(s.climbing.fingerFeel)
         setForearm(s.climbing.forearmFatigue)
+        setBlocs(s.climbing.blocs ?? [])
       }
     })
   }, [id])
 
   const scale = scaleById(scaleId ?? profile?.gradeScale)
   const curGrade = grade ?? profile?.currentLevel
-  const guided = !!existing?.climbing?.blocs?.length
+  const detail = blocs.length ? summarizeBlocs(blocs, scale.id) : undefined
 
   const save = async () => {
     if (!type) return
@@ -83,6 +87,7 @@ export default function LogClimb() {
         sends: sends === '' ? undefined : sends,
         fingerFeel,
         forearmFatigue: forearm,
+        blocs,
       },
       existing,
     )
@@ -119,9 +124,10 @@ export default function LogClimb() {
         <p className="warn small">Choisis le type de séance : il compte pour la récupération de tes doigts.</p>
       )}
       <ChipPicker label="Intensité globale (RPE)" options={range(1, 10)} value={rpe} onChange={setRpe} />
-      {guided ? (
+      <BlocEditor scale={scale} blocs={blocs} onChange={setBlocs} />
+      {detail ? (
         <p className="muted small">
-          Séance guidée : {existing?.climbing?.blocs?.length} blocs, {existing?.climbing?.sends ?? 0} réussis, {existing?.climbing?.attempts ?? 0} essais (conservés).
+          {blocs.length} bloc{blocs.length > 1 ? 's' : ''} · {detail.sends} réussi{detail.sends > 1 ? 's' : ''} ({detail.newSends} nouveau{detail.newSends > 1 ? 'x' : ''}, {detail.projectSends} projet{detail.projectSends > 1 ? 's' : ''}, {detail.repeats} déjà réussi{detail.repeats > 1 ? 's' : ''}) · {detail.attempts} essais
         </p>
       ) : (
         <>

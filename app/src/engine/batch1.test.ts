@@ -148,6 +148,8 @@ describe('editing a climbing session', () => {
     expect(out.climbing?.plan).toBe('limit')
     expect(out.climbing?.scale).toBe('climbup')
     expect(out.climbing?.gradeMax).toBe('blanc')
-    expect(out.climbing?.sends).toBe(4)
+    // Grade, attempts and sends follow the boulders.
+    expect(out.climbing?.sends).toBe(1)
+    expect(out.climbing?.attempts).toBe(3)
   })
 })

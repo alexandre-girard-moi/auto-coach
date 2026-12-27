@@ -29,6 +29,14 @@ export interface SessionPerf {
 }
 
 /** History of realised sessions for one exercise, most recent first. */
+/**
+ * Scale reading at 0 without weight on the belt: the whole bodyweight was lifted, the real pull
+ * is higher. Only a lower bound, so not a measured load.
+ */
+export function scaleSaturated(s: ExerciseSet): boolean {
+  return s.assistKg != null && s.assistKg <= 0.5 && !(s.packKg != null && s.packKg > 0)
+}
+
 export function exerciseHistory(input: EngineInput, exerciseId: string): SessionPerf[] {
   const realised = new Map(
     input.sessions.filter((s) => !s.planned && s.id != null).map((s) => [s.id as number, s]),
@@ -37,7 +45,7 @@ export function exerciseHistory(input: EngineInput, exerciseId: string): Session
   for (const st of input.sets) {
     if (st.exerciseId !== exerciseId || st.skipped || !realised.has(st.sessionId)) continue
     const arr = groups.get(st.sessionId) ?? []
-    arr.push(st)
+    arr.push(scaleSaturated(st) ? { ...st, loadKg: undefined } : st)
     groups.set(st.sessionId, arr)
   }
   return [...groups.entries()]

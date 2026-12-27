@@ -3,6 +3,7 @@ import { Bar, BarChart, CartesianGrid, Legend, Line, LineChart, ResponsiveContai
 import { sessionLoad } from '../engine/load'
 import { levelIndex, scaleById } from '../data/grades'
 import { effectiveLevel, levelStats } from '../engine/climbing'
+import { fingerBenchmark } from '../engine/benchmarks'
 import { estimateAdded1RM, exerciseHistory, fingerReference, MAXHANG_PCT } from '../engine/progression'
 import { useEngineInput } from '../hooks/useEngine'
 import { average7, weightTrend } from '../lib/weight'
@@ -65,7 +66,8 @@ export default function Stats() {
     for (const s of input.sessions.filter((x) => !x.planned && x.type === 'climbing' && (x.climbing?.scale ?? 'font') === scale.id)) {
       const w = weeks.find((x) => new Date(s.date) >= x.start && new Date(s.date) < new Date(x.start.getTime() + 7 * 86400000))
       for (const b of s.climbing?.blocs ?? []) {
-        if (!b.sent) continue
+        // Repeats of boulders already sent are not new sends.
+        if (!b.sent || b.origin === 'repeat') continue
         hardestIdx = Math.max(hardestIdx, levelIndex(scale, b.level))
         if (!w) continue
         sentLevels.add(b.level)
@@ -117,7 +119,8 @@ export default function Stats() {
       const b = before[l.id]
       const diff = b && b.tried >= 3 ? pct - Math.round((b.flashes / b.tried) * 100) : undefined
       const per = r.sends ? ` · ${String(Math.round((r.attemptsOnSends / r.sends) * 10) / 10).replace('.', ',')} essais par réussite` : ''
-      return [`${plural(l)} : ${r.tried} tentés, ${pct} % flash${diff != null ? ` (${diff >= 0 ? '+' : ''}${diff} pts en 8 semaines)` : ''}${per}`]
+      const extra = [r.projectSends ? `${r.projectSends} projet${r.projectSends > 1 ? 's' : ''} réussi${r.projectSends > 1 ? 's' : ''}` : '', r.repeats ? `${r.repeats} répétition${r.repeats > 1 ? 's' : ''} à part` : ''].filter(Boolean).join(', ')
+      return [`${plural(l)} : ${r.tried} tentés, ${pct} % flash${diff != null ? ` (${diff >= 0 ? '+' : ''}${diff} pts en 8 semaines)` : ''}${per}${extra ? ` · ${extra}` : ''}`]
     })
     const total = input.sessions.filter((s) => !s.planned).length
     const last4 = weeks.slice(-4)
@@ -161,7 +164,7 @@ export default function Stats() {
             </ResponsiveContainer>
           </div>
         )}
-        <p className="muted small">Blocs réussis par semaine et par couleur.</p>
+        <p className="muted small">Blocs réussis par semaine et par couleur (nouveaux et projets ; les blocs déjà réussis avant ne comptent pas).</p>
         {data.flashLines.length > 0 && (
           <div className="small" style={{ marginTop: 6 }}>
             <div className="muted">4 dernières semaines</div>
@@ -193,6 +196,18 @@ export default function Stats() {
             </ResponsiveContainer>
           </div>
         )}
+        {data.relative.fingers != null && (() => {
+          const b = fingerBenchmark(data.relative.fingers)
+          return (
+            <p className="small">
+              {b.grade ? <>Repère : force moyenne des grimpeurs de <b>{b.grade}</b>.</> : <>Sous la moyenne des grimpeurs de 6B+.</>}
+              {b.next && <> Prochain repère : {b.next.grade} vers {b.next.pct} %.</>}
+            </p>
+          )
+        })()}
+        <p className="muted small">
+          Repères indicatifs (20 mm, deux mains, semi-arqué ; données Lattice, Giles 2021) : 6C ≈ 105 %, 7A ≈ 118 %, 7A+ ≈ 125 %, 7B ≈ 132 %, 7B+ ≈ 138 %. L’écart entre grimpeurs est grand : la technique compte autant.
+        </p>
         <p className="muted small">La force rapportée au poids est ce qui compte en escalade (Baláš 2012). Doigts : ton test, ou tes suspensions max ÷ 0,85. Tendance sur {WEEKS} semaines.</p>
       </div>
 

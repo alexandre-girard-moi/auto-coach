@@ -1,4 +1,4 @@
-import type { BoulderLog, ClimbPlanType } from '../domain/types'
+import type { BoulderLog, BoulderOrigin, ClimbPlanType } from '../domain/types'
 
 /** In-progress guided bouldering session, kept in localStorage (screen lock, reload). */
 export interface ActiveClimb {
@@ -69,6 +69,6 @@ export function applyAttempt(c: ActiveClimb, sent: boolean, at: number, restFor:
   return { ...c, blocs, current: sent ? null : c.current, restEnd: at + restFor(b.level, flash) * 1000 }
 }
 
-export function applyNewBloc(c: ActiveClimb, level: string, label?: string): ActiveClimb {
-  return { ...c, blocs: [...c.blocs, { level, label: label?.trim() || undefined, attempts: 0, sent: false }], current: c.blocs.length }
+export function applyNewBloc(c: ActiveClimb, level: string, label?: string, origin?: BoulderOrigin): ActiveClimb {
+  return { ...c, blocs: [...c.blocs, { level, label: label?.trim() || undefined, attempts: 0, sent: false, origin }], current: c.blocs.length }
 }

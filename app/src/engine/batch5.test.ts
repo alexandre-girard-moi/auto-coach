@@ -90,7 +90,7 @@ describe('gains of the day and weekly gauge', () => {
       ] },
     }
     const st = levelStats(input({}, { sessions: [climb] }), 28, 0)
-    expect(st.rouge).toEqual({ tried: 3, flashes: 1, sends: 2, attemptsOnSends: 4 })
+    expect(st.rouge).toEqual({ tried: 3, flashes: 1, sends: 2, attemptsOnSends: 4, projectSends: 0, repeats: 0 })
     expect(st.blanc.tried).toBe(1)
   })
 })

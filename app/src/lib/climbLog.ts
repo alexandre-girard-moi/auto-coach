@@ -1,4 +1,5 @@
-import type { ActivitySession, ClimbPlanType, ClimbingSessionType, PainReport } from '../domain/types'
+import type { ActivitySession, BoulderLog, ClimbPlanType, ClimbingSessionType, PainReport } from '../domain/types'
+import { summarizeBlocs } from '../engine/climbing'
 
 export interface ClimbForm {
   date: string // ISO
@@ -14,6 +15,8 @@ export interface ClimbForm {
   sends?: number
   fingerFeel: number
   forearmFatigue: number
+  /** Boulder by boulder detail. When given (even empty), it replaces the stored list. */
+  blocs?: BoulderLog[]
 }
 
 const TYPE_TO_PLAN: Partial<Record<ClimbingSessionType, ClimbPlanType>> = { force: 'limit', mixte: 'mixed', volume: 'volume', technique: 'technique' }
@@ -24,7 +27,9 @@ const TYPE_TO_PLAN: Partial<Record<ClimbingSessionType, ClimbPlanType>> = { forc
  */
 export function buildClimbSession(form: ClimbForm, existing?: ActivitySession): ActivitySession {
   const prev = existing?.climbing
-  const guided = !!prev?.blocs?.length
+  const blocs = form.blocs ?? prev?.blocs
+  // With boulders, grade / attempts / sends come from them.
+  const fromBlocs = blocs?.length ? summarizeBlocs(blocs, prev?.scale ?? form.scale) : undefined
   const typeChanged = !prev || prev.sessionType !== form.type
   return {
     ...(existing ?? {}),
@@ -41,10 +46,10 @@ export function buildClimbSession(form: ClimbForm, existing?: ActivitySession): 
       sessionType: form.type,
       plan: typeChanged ? TYPE_TO_PLAN[form.type] : prev?.plan,
       scale: prev?.scale ?? form.scale,
-      // For a guided session these come from the logged boulders.
-      gradeMax: guided ? prev!.gradeMax : form.gradeMax,
-      attempts: guided ? prev!.attempts : form.attempts,
-      sends: guided ? prev!.sends : form.sends,
+      blocs: blocs?.length ? blocs : undefined,
+      gradeMax: fromBlocs ? fromBlocs.hardestSent ?? fromBlocs.hardestTried : form.gradeMax,
+      attempts: fromBlocs ? fromBlocs.attempts : form.attempts,
+      sends: fromBlocs ? fromBlocs.sends : form.sends,
       fingerFeel: form.fingerFeel,
       forearmFatigue: form.forearmFatigue,
       warmupIncluded: prev?.warmupIncluded ?? true,

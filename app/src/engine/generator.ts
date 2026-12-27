@@ -11,7 +11,7 @@ import type {
 } from '../domain/types'
 import { STATUS_ORDER, STRUCTURE_SHORT, STATUS_LABEL } from '../domain/structures'
 import { hoursBetween, type EngineInput } from './context'
-import { effectiveMaxPullups, exerciseHistory, fingerReference, FINGER_TEST_EVERY_DAYS, lastFingerTest, MINOR_BLOCKED, suggest, type Suggestion } from './progression'
+import { effectiveMaxPullups, exerciseHistory, fingerReference, FINGER_TEST_EVERY_DAYS, lastFingerTest, MINOR_BLOCKED, scaleSaturated, suggest, type Suggestion } from './progression'
 import { DELOAD_FINGER_FACTOR, DELOAD_FINGER_SETS, deloadStatus } from './periodization'
 import { recoveryMap } from './recovery'
 import { FINGER_MAX_IDS, fingerMaxBlocker, lastHardClimbHours } from './fingers'
@@ -461,14 +461,14 @@ function fingerWarmup(b: Builder, ctx: Ctx, main: Exercise, loadFactor = 1, step
 }
 
 /** Last measured finger set read 0 on the scale without a backpack: the bodyweight was not enough. */
-function scaleSaturated(input: EngineInput): boolean {
+function lastReadingSaturated(input: EngineInput): boolean {
   const ids = new Set(['max-nohang', 'finger-test', 'repeater-nohang'])
   const sessions = new Map(input.sessions.map((s) => [s.id, s.date]))
   const last = input.sets
     .filter((s) => ids.has(s.exerciseId) && !s.skipped && s.assistKg != null && sessions.has(s.sessionId))
     .sort((a, b) => sessions.get(a.sessionId)!.localeCompare(sessions.get(b.sessionId)!))
     .pop()
-  return !!last && last.assistKg! <= 0.5 && !(last.packKg && last.packKg > 0)
+  return !!last && scaleSaturated(last)
 }
 
 function warmupPull(b: Builder, ctx: Ctx) {
@@ -512,7 +512,7 @@ export function generatePlan(focus: Focus, input: EngineInput, recovery: Recover
 
   if (focus === 'maxStrength') {
     const fingers = chooseFingerMax(ctx, b, dl.active)
-    if (scaleSaturated(input)) {
+    if (lastReadingSaturated(input)) {
       b.notes.push('La dernière fois, ta balance est tombée à 0 : tu soulèves tout ton poids, la vraie charge n’est pas mesurée. Accroche environ 10 kg à ta ceinture, debout sur la balance : l’app les compte (réglable au début de la séance).')
     }
     const fingerFactor = dl.active && fingers.id === 'max-nohang' ? DELOAD_FINGER_FACTOR : 1

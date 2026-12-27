@@ -117,11 +117,16 @@ export type ClimbingSessionType = 'technique' | 'volume' | 'force' | 'puissance'
 export type ClimbPlanType = 'limit' | 'mixed' | 'volume' | 'technique'
 
 /** One boulder tried during a guided session. */
+/** New boulder, boulder already tried but not sent (project), or boulder already sent before. */
+export type BoulderOrigin = 'new' | 'project' | 'repeat'
+
 export interface BoulderLog {
   level: string // level id in the profile's grade scale (colour or Font grade)
   label?: string // optional name / landmark, used to follow projects
   attempts: number
   sent: boolean
+  /** Unknown for boulders logged before this field existed. */
+  origin?: BoulderOrigin
 }
 
 export interface ClimbingDetails {

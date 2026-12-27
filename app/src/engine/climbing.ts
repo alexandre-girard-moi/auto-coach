@@ -1,5 +1,5 @@
 import { levelAt, levelIndex, scaleById, type GradeLevel } from '../data/grades'
-import type { ActivitySession, BoulderLog, ClimbPlanType, ClimbingSessionType, RecoveryState, StructureId } from '../domain/types'
+import type { ActivitySession, BoulderLog, BoulderOrigin, ClimbPlanType, ClimbingSessionType, RecoveryState, StructureId } from '../domain/types'
 import { STRUCTURE_SHORT } from '../domain/structures'
 import { calendarDays, dayKey, hoursBetween, type EngineInput } from './context'
 import { FINGER_MAX_EXPOSURES_PER_WEEK, fingerExposures, isLimitClimb } from './fingers'
@@ -180,7 +180,8 @@ export function levelUpSuggestion(input: EngineInput): GradeLevel | undefined {
   let sends = 0
   let sessions = 0
   for (const s of climbsSinceLevel(input)) {
-    const n = (s.climbing?.blocs ?? []).filter((b) => b.sent && levelIndex(scale, b.level) > idx).length
+    // A repeat of a boulder already sent says nothing new about the level.
+    const n = (s.climbing?.blocs ?? []).filter((b) => b.sent && b.origin !== 'repeat' && levelIndex(scale, b.level) > idx).length
     sends += n
     if (n) sessions++
   }
@@ -439,11 +440,16 @@ export function openProjects(input: EngineInput): Project[] {
 }
 
 export interface LevelStat {
+  /** New boulders and projects (repeats of boulders already sent are counted apart). */
   tried: number
   flashes: number
   sends: number
   /** Attempts spent on the boulders that were sent. */
   attemptsOnSends: number
+  /** Projects (tried in an earlier session) sent. */
+  projectSends: number
+  /** Boulders already sent before, climbed again. */
+  repeats: number
 }
 
 /** Boulders per level between fromDays and toDays ago (guided sessions on the profile scale). */
@@ -454,12 +460,18 @@ export function levelStats(input: EngineInput, fromDays: number, toDays: number)
     const h = hoursBetween(s.date, input.now)
     if (h < toDays * 24 || h >= fromDays * 24 || (s.climbing?.scale ?? scale.id) !== scale.id) continue
     for (const b of s.climbing?.blocs ?? []) {
-      const st = (out[b.level] ??= { tried: 0, flashes: 0, sends: 0, attemptsOnSends: 0 })
+      const st = (out[b.level] ??= { tried: 0, flashes: 0, sends: 0, attemptsOnSends: 0, projectSends: 0, repeats: 0 })
+      if (b.origin === 'repeat') {
+        st.repeats++
+        continue
+      }
       st.tried++
       if (b.sent) {
         st.sends++
         st.attemptsOnSends += b.attempts
-        if (b.attempts === 1) st.flashes++
+        // A project sent on its first go of the day is not a flash.
+        if (b.attempts === 1 && b.origin !== 'project') st.flashes++
+        if (b.origin === 'project') st.projectSends++
       }
     }
   }
@@ -472,7 +484,38 @@ export function summarizeBlocs(blocs: BoulderLog[], scaleId: string) {
   const attempts = blocs.reduce((t, b) => t + b.attempts, 0)
   const sent = blocs.filter((b) => b.sent)
   const hardest = (list: BoulderLog[]) => list.map((b) => b.level).sort((a, b) => levelIndex(scale, b) - levelIndex(scale, a))[0]
-  return { attempts, sends: sent.length, hardestSent: hardest(sent), hardestTried: hardest(blocs) }
+  return {
+    attempts,
+    sends: sent.length,
+    hardestSent: hardest(sent),
+    hardestTried: hardest(blocs),
+    newSends: sent.filter((b) => b.origin !== 'project' && b.origin !== 'repeat').length,
+    projectSends: sent.filter((b) => b.origin === 'project').length,
+    repeats: sent.filter((b) => b.origin === 'repeat').length,
+  }
+}
+
+export const ORIGIN_LABEL: Record<BoulderOrigin, string> = { new: 'Nouveau', project: 'Déjà essayé', repeat: 'Déjà réussi' }
+
+/**
+ * Kind of boulder advised (Orth 2018: repeating builds fluency, variety builds adaptability):
+ * limit attempts on new boulders or projects; volume on new boulders below the top level and
+ * boulders already sent at the top level; technique on known boulders.
+ */
+export function defaultOrigin(type: ClimbPlanType, hardPart: boolean, levelIdx: number, topIdx: number): BoulderOrigin {
+  if (hardPart) return 'new'
+  if (type === 'technique') return 'repeat'
+  if (type === 'volume' && levelIdx >= topIdx) return 'repeat'
+  return 'new'
+}
+
+/** One line telling which boulders to pick, matching defaultOrigin. */
+export function originAdvice(type: ClimbPlanType, hardPart: boolean, targets: GradeLevel[], font: boolean): string {
+  const name = (l: GradeLevel) => (font ? l.label : `${l.label.toLowerCase()}s`)
+  if (hardPart) return 'Conseil : un projet (ci-dessous) ou un nouveau bloc. Un bloc déjà réussi ne compte pas comme essai limite.'
+  if (type === 'technique') return 'Conseil : surtout des blocs déjà réussis, pour soigner le geste.'
+  if (type === 'volume' && targets.length > 1) return `Conseil : des ${name(targets[0])} nouveaux, des ${name(targets[targets.length - 1])} déjà réussis.`
+  return 'Conseil : des blocs nouveaux de préférence.'
 }
 
 /**

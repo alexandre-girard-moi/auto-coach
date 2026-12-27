@@ -6,7 +6,7 @@ import type { ActivitySession, ExerciseSet, UserProfile } from '../domain/types'
 import { describeStep } from '../lib/format'
 import type { EngineInput } from './context'
 import { generatePlan } from './generator'
-import { pullupStartLoad, suggest } from './progression'
+import { fingerReference, pullupStartLoad, suggest } from './progression'
 import { computeRecovery } from './recovery'
 import { recommend } from './recommend'
 
@@ -65,5 +65,14 @@ describe('light no-hang the day after climbing', () => {
     const r = recommend(input({ sessions: [climb], profile: { ...profile, climbDays: [] } }))
     expect(r.focus).not.toBe('lightFingers')
     expect(r.addOn).toBeUndefined()
+  })
+})
+
+describe('saturated scale reading is not a measure', () => {
+  it('a reading at 0 without belt weight gives no finger reference', () => {
+    const s: ExerciseSet = { sessionId: 1, exerciseId: 'max-nohang', setNumber: 1, durationSec: 10, assistKg: 0, loadKg: 61.2, variant: '4 doigts semi-arqué', plannedSets: 1 }
+    expect(fingerReference(input({ sessions: [train(1, 4)], sets: [s] }))).toBeUndefined()
+    const withBelt = { ...s, packKg: 10, assistKg: 3, loadKg: 68.2 }
+    expect(fingerReference(input({ sessions: [train(1, 4)], sets: [withBelt] }))?.['4 doigts semi-arqué']).toBe(80)
   })
 })

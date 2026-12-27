@@ -8,7 +8,7 @@ import { effectiveMaxPullups } from './progression'
 import { deloadStatus } from './periodization'
 import { returnFromBreak } from './breaks'
 import { sessionLoad } from './load'
-import { computeRecovery, recoveryMap } from './recovery'
+import { buildStimuli, computeRecovery, recoveryMap } from './recovery'
 
 interface Candidate {
   focus: Focus
@@ -117,6 +117,19 @@ export function recommend(rawInput: EngineInput, forcedFocus?: Focus, opts: Reco
   const recClimb = preClimbToday
     ? recoveryMap(computeRecovery({ ...input, sessions: input.sessions.filter((s) => !(s.preClimb && dayKey(s.date) === today)) }))
     : rec
+  // Light no-hang is judged without the incidental grip of today's other prep sessions (hanging knee
+  // raises, wrist extensions: under 0.3 finger stress). A light no-hang offered on top of a session
+  // stays available once that session is done.
+  const stimuli = buildStimuli(input)
+  const fingerStress = new Map<number, number>()
+  for (const st of stimuli) if (st.sessionId != null) fingerStress.set(st.sessionId, Math.max(fingerStress.get(st.sessionId) ?? 0, st.stress.fingers ?? 0))
+  const incidental = (st: (typeof stimuli)[number]) =>
+    st.sessionId != null && dayKey(st.date) === today && (fingerStress.get(st.sessionId) ?? 0) < 0.3 && (st.stress.fingers || st.stress.forearms)
+  const lightRecovery = stimuli.some(incidental)
+    ? computeRecovery(input, stimuli.map((st) => (incidental(st) ? { ...st, stress: { ...st.stress, fingers: 0, forearms: 0 } } : st)))
+    : recovery
+  const recLight = recoveryMap(lightRecovery)
+  const planFor = (f: Focus) => generatePlan(f, input, f === 'lightFingers' ? lightRecovery : recovery)
   const warnings: string[] = []
 
   const realisedToday = input.sessions.filter((s) => !s.planned && dayKey(s.date) === today)
@@ -344,8 +357,8 @@ export function recommend(rawInput: EngineInput, forcedFocus?: Focus, opts: Reco
     let blocked: string | undefined
     // Light work (30–40 %) the day after a hard climb helps the tendons (Gilmore 2024): only the
     // first hours after a hard session (fingers unavailable) block it.
-    if (!['available', 'partial', 'fatigued'].includes(rec.fingers.status)) blocked = 'doigts encore fatigués'
-    if (rec.fingers.status === 'pain') blocked = 'douleur aux doigts'
+    if (!['available', 'partial', 'fatigued'].includes(recLight.fingers.status)) blocked = 'doigts encore fatigués'
+    if (recLight.fingers.status === 'pain') blocked = 'douleur aux doigts'
     if (hoursSinceLight < input.rules.minHoursBetweenLightFingers) blocked = `moins de ${input.rules.minHoursBetweenLightFingers} h depuis le dernier no-hang`
     if (lightWeek >= input.profile.lightFingersPerWeek) blocked = `déjà ${lightWeek} séances de no-hang cette semaine (limite ${input.profile.lightFingersPerWeek})`
     if (climbedToday || climbPlannedToday) blocked = 'jour de grimpe : les doigts ont déjà leur dose'
@@ -395,7 +408,7 @@ export function recommend(rawInput: EngineInput, forcedFocus?: Focus, opts: Reco
   // A "rest by default" day (weekly goal reached, no real fatigue) is a good slot for
   // short light finger work, which can be added on top of the rest of the training.
   const light = c.find((x) => x.focus === 'lightFingers')
-  if (!forcedFocus && best.focus === 'rest' && !exhausted && !trainedToday && !climbedToday && light && !light.blocked && generatePlan('lightFingers', input, recovery).plan) {
+  if (!forcedFocus && best.focus === 'rest' && !exhausted && !trainedToday && !climbedToday && light && !light.blocked && planFor('lightFingers').plan) {
     best = {
       ...light,
       reasons: [
@@ -406,17 +419,17 @@ export function recommend(rawInput: EngineInput, forcedFocus?: Focus, opts: Reco
   }
 
   // Build plan and fall back if impossible.
-  let planRes = generatePlan(best.focus, input, recovery)
+  let planRes = planFor(best.focus)
   let explanation = [...best.reasons]
   if (!planRes.plan && !['rest', 'climbing'].includes(best.focus)) {
     explanation.push(planRes.reason ?? 'Séance impossible aujourd’hui.')
     if (!forcedFocus) {
-      const next = ranked.find((x) => x.focus !== best!.focus && (x.focus === 'rest' || x.focus === 'climbing' || generatePlan(x.focus, input, recovery).plan))
+      const next = ranked.find((x) => x.focus !== best!.focus && (x.focus === 'rest' || x.focus === 'climbing' || planFor(x.focus).plan))
       if (next) {
         best = next
         // The first choice's own reasons no longer apply: one line on why it was impossible.
         explanation = [planRes.reason ?? 'Séance impossible aujourd’hui.', ...next.reasons]
-        planRes = generatePlan(next.focus, input, recovery)
+        planRes = planFor(next.focus)
       }
     }
   }
@@ -436,10 +449,11 @@ export function recommend(rawInput: EngineInput, forcedFocus?: Focus, opts: Reco
     .map((x) => ({ focus: x.focus, title: FOCUS_LABEL[x.focus], reason: x.reasons[0] ?? '' }))
 
   // Light finger work adds to the heavy work instead of replacing it (Gilmore 2024): offered on top
-  // of a session that does not already load the fingers, whenever it is not blocked.
+  // of a session that does not already load the fingers, whenever it is not blocked. 10 min at
+  // effort 3-4/10: only a very high general fatigue cancels it (a finished session leaves some).
   const addOn =
-    !forcedFocus && light && !light.blocked && !exhausted && !(['lightFingers', 'maxStrength', 'power', 'climbing', 'rest'] as Focus[]).includes(best.focus)
-      ? generatePlan('lightFingers', input, recovery).plan
+    !forcedFocus && light && !light.blocked && sys.status !== 'unavailable' && !(['lightFingers', 'maxStrength', 'power', 'climbing', 'rest'] as Focus[]).includes(best.focus)
+      ? planFor('lightFingers').plan
       : undefined
   const climb = best.focus === 'climbing' ? chooseClimbType(input, recovery) : undefined
   const option = climb?.type === 'limit' ? preClimbOption(rawInput) : undefined

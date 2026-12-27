@@ -76,3 +76,36 @@ describe('saturated scale reading is not a measure', () => {
     expect(fingerReference(input({ sessions: [train(1, 4)], sets: [withBelt] }))?.['4 doigts semi-arqué']).toBe(80)
   })
 })
+
+describe('light no-hang after the day session', () => {
+  const climb: ActivitySession = { id: 1, date: ago(1.1), type: 'climbing', focus: 'climbing', durationMin: 120, rpe: 7, pain: [], climbing: { sessionType: 'force', fingerFeel: 4, forearmFatigue: 4 } }
+  const comp: ActivitySession = { id: 2, date: ago(0.05), type: 'training', focus: 'complementary', durationMin: 25, rpe: 6, pain: [] }
+  const sets: ExerciseSet[] = ['pike-pushup', 'side-plank', 'band-face-pull', 'wrist-extension', 'l-sit', 'hanging-knee-raise'].flatMap((exerciseId) =>
+    [1, 2].map((setNumber) => ({ sessionId: 2, exerciseId, setNumber, reps: 10 })),
+  )
+  const i = input({ sessions: [climb, comp], sets, profile: { ...profile, climbDays: [] } })
+  it('the grip of hanging knee raises does not cancel the light no-hang offered before', () => {
+    const before = recommend(input({ sessions: [climb], profile: { ...profile, climbDays: [] } }))
+    expect(before.addOn?.focus).toBe('lightFingers')
+    const after = recommend(i)
+    expect(after.addOn?.focus).toBe('lightFingers')
+    const forced = recommend(i, 'lightFingers')
+    expect(forced.warnings.join(' ')).not.toMatch(/pas le choix recommandé/)
+    expect(forced.plan?.focus).toBe('lightFingers')
+  })
+  it('a real finger session today still blocks it', () => {
+    const max: ActivitySession = { id: 3, date: ago(0.1), type: 'fingersLight', focus: 'lightFingers', durationMin: 10, rpe: 3, pain: [] }
+    expect(recommend(input({ sessions: [climb, max], sets: [{ sessionId: 3, exerciseId: 'light-nohang', setNumber: 1, durationSec: 10 }], profile: { ...profile, climbDays: [] } })).addOn).toBeUndefined()
+  })
+})
+
+describe('complementary session does not end on core work only', () => {
+  it('no hanging knee raise finisher when the circuit already has 2 core exercises', () => {
+    const i = input({ profile: { ...profile, equipment: [...profile.equipment, 'pullupBar'], sessionMaxMin: 45 } })
+    const plan = generatePlan('complementary', i, computeRecovery(i)).plan!
+    const ids = plan.steps.filter((s) => s.kind === 'work').map((s) => (s as { exerciseId: string }).exerciseId)
+    const core = new Set(ids.filter((id) => EXERCISES.find((e) => e.id === id)!.tags.includes('gainage')))
+    if (core.size >= 2) expect(ids).not.toContain('hanging-knee-raise')
+    expect(core.size).toBeGreaterThan(0)
+  })
+})

@@ -622,8 +622,10 @@ export function generatePlan(focus: Focus, input: EngineInput, recovery: Recover
     while (rounds > 1 && est(list, rounds) > budget * 0.9) rounds--
     while (list.length > 2 && est(list, rounds) > budget) list = list.slice(0, -1)
     b.circuit(list, rounds, 30)
+    // Hanging knee raises only when the circuit has less than 2 core exercises: otherwise the
+    // session ends on core work only (and they add grip on the day after a climb).
     const fin = ex('hanging-knee-raise')
-    if (fin && ctx.usable(fin) && b.seconds + 200 < budget) {
+    if (fin && ctx.usable(fin) && list.filter((e) => e.tags.includes('gainage')).length < 2 && b.seconds + 200 < budget) {
       b.rest(60, fin.name)
       b.straight(fin, 2)
     }

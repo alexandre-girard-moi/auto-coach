@@ -69,6 +69,19 @@ export const HOWTO: Record<string, HowTo> = {
     mistakes: ['Arquer complètement (pouce sur l’index)', 'Charger d’un coup', 'Changer de trou d’une séance à l’autre'],
     video: 'no hang device lifting edge technique',
   },
+  'campus-board': {
+    setup: 'Campus board de la salle, après un échauffement complet sur blocs (doigts chauds). Tapis bien placé.',
+    steps: [
+      'Pars des deux mains sur la latte 1, pieds décollés, bras presque tendus.',
+      'Monte une main en 3 puis l’autre en 5 (1-3-5), vite et précis. Plus tard : 1-4-7.',
+      'Redescends en sautant au tapis, pas en désescaladant.',
+      '5 montées, 3 min de repos entre chaque. Arrête dès que les mouvements ralentissent.',
+    ],
+    mistakes: ['Campus sur petites lattes', 'Bloquer bras pliés au lieu de lancer', 'Continuer fatigué'],
+    easier: 'Montées 1-2-3 ou pieds sur une prise (campus assisté).',
+    harder: 'Écarts plus grands (1-4-7, 1-5-9), jamais des lattes plus petites d’abord.',
+    video: 'campus board 1-4-7 technique beginner',
+  },
   'gym-hang': {
     setup: 'Fingerboard de la salle, après ton échauffement sur blocs faciles. Repère la réglette indiquée (ou la plus proche).',
     steps: [

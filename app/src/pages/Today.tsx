@@ -6,7 +6,7 @@ import { STRUCTURES, STATUS_LABEL, STRUCTURE_SHORT } from '../domain/structures'
 import type { Focus, RecoveryState } from '../domain/types'
 import { dayKey } from '../engine/context'
 import { FOCUS_LABEL } from '../engine/generator'
-import { focusAvailability, recommend, weekProgress, withClimbDays } from '../engine/recommend'
+import { focusAvailability, preClimbPlanned, recommend, weekProgress, withClimbDays } from '../engine/recommend'
 import { useEngineInput } from '../hooks/useEngine'
 import { loadActive, startWorkout } from '../lib/activeWorkout'
 import { loadClimb } from '../lib/activeClimb'
@@ -233,12 +233,13 @@ export default function Today() {
         {/* Offered inside the guided session (after the warm-up) once a climb is running. */}
         {rec.option && !activeClimb && !active && (
           <div className="info" style={{ marginTop: 12 }}>
-            <b>Option : {rec.option.title} (~{rec.option.estimatedMin} min)</b>
+            <b>{preClimbPlanned({ ...input, now: new Date() }) ? 'Prévu' : 'Option'} : {rec.option.title} (~{rec.option.estimatedMin} min)</b>
             <p className="small">
+              {preClimbPlanned({ ...input, now: new Date() }) && 'Ta force doigts de la semaine n’est pas faite : ce bloc la remplace sans jour en plus. '}
               Tes doigts sont frais. Tu peux faire 3 suspensions intenses au fingerboard de la salle au début de ta séance : jours durs vraiment durs, jours faciles vraiment faciles.
               {' '}{rec.option.notes.join(' ')}
             </p>
-            <p className="small">Avec la séance guidée, elle te sera proposée automatiquement à la fin de l’échauffement.</p>
+            <p className="small">Avec la séance guidée, elle te sera proposée à la fin de l’échauffement, en mode guidé (voix) ou fiche silencieuse (salle pleine).</p>
             <button style={{ width: '100%' }} onClick={() => { startWorkout(rec.option!); nav('/workout') }}>
               La faire maintenant (sans séance guidée)
             </button>
@@ -252,6 +253,17 @@ export default function Today() {
             </p>
             <button style={{ width: '100%' }} onClick={() => { startWorkout(rec.addOn!); nav('/workout') }}>
               Le faire maintenant
+            </button>
+          </div>
+        )}
+        {rec.bonus && !active && (
+          <div className="info" style={{ marginTop: 12 }}>
+            <b>+ Bonus : {rec.bonus.title} (~{rec.bonus.estimatedMin} min)</b>
+            <p className="small">
+              Facultatif : gainage, épaules, poussée. Peu d’effet sur ton niveau en bloc, mais utile pour prévenir les blessures (épaules, coudes) et pour les abdos.
+            </p>
+            <button style={{ width: '100%' }} onClick={() => { startWorkout(rec.bonus!); nav('/workout') }}>
+              Le faire
             </button>
           </div>
         )}

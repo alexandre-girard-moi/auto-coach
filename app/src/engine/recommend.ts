@@ -3,7 +3,7 @@ import type { ActivitySession, Focus, Recommendation, RecoveryState, StructureId
 import { dayKey, DAY, hoursBetween, type EngineInput } from './context'
 import { chooseClimbType } from './climbing'
 import { FOCUS_LABEL, generatePlan, generatePreClimb } from './generator'
-import { fingerMaxBlocker, fingerMaxSessions } from './fingers'
+import { fingerMaxBlocker, fingerWeekDone, fingerWeekTarget, inCalendarWeek } from './fingers'
 import { effectiveMaxPullups } from './progression'
 import { deloadStatus } from './periodization'
 import { returnFromBreak } from './breaks'
@@ -17,23 +17,31 @@ interface Candidate {
   blocked?: string
 }
 
-const TRAINING_FOCUS: Focus[] = ['maxStrength', 'power', 'complementary']
+/**
+ * Sessions that count in the weekly prep target. Complementary work (core, shoulders, push) is a
+ * bonus: it has no proven effect on climbing performance and must not take the slot of finger and
+ * pulling strength (docs/research.md).
+ */
+const TRAINING_FOCUS: Focus[] = ['maxStrength', 'power']
 
 export const TRAINING_AUTO = -1
 /** Active days among the previous 6 (yesterday included) that make today a rest day. */
 export const REST_DAY_AFTER_ACTIVE = 5
 
 /**
- * Weekly strength-session target. In "free" mode it depends on how much the user climbs:
+ * Weekly strength-session target (max strength and power; complementary work is a bonus). In
+ * "free" mode it depends on how much the user climbs:
  * climbing stays the priority (Saeterbakken 2024: extra strength work did not improve bouldering
  * on its own), and the studies that improved finger strength used 2 sessions a week
- * (Devise 2022, Hermans 2022). 0-1 climb a week: 3 sessions, 2+ climbs: 2 (+ light fingers on free days).
+ * (Devise 2022, Hermans 2022). 0-1 climb a week: 3 sessions, 2 climbs: 2, 3+ climbs: 1 (the
+ * pre-climb blocks of the limit sessions bring the second finger dose), + light fingers on free days.
  */
 export function trainingTarget(input: EngineInput, climbWeek: number): number {
   const t = input.profile.weeklyTraining
   if (t !== TRAINING_AUTO) return t
   const climbs = Math.max(input.profile.weeklyClimbing, climbWeek)
-  return climbs >= 2 ? 2 : 3
+  // 3+ climbs: limit sessions carry the finger strength (pre-climb block), one home session for pulling.
+  return climbs >= 3 ? 1 : climbs >= 2 ? 2 : 3
 }
 
 function daysSince(input: EngineInput, pred: (f: Focus | undefined, type: string, s: ActivitySession) => boolean): number {
@@ -87,21 +95,11 @@ export function withClimbDays(input: EngineInput): EngineInput {
   return extra.length ? { ...input, planned: [...input.planned, ...extra] } : input
 }
 
-/** Sessions of the current calendar week (Monday to now). */
-const inCalendarWeek = (input: EngineInput) => {
-  const d = new Date(input.now)
-  const start = new Date(d.getFullYear(), d.getMonth(), d.getDate() - ((d.getDay() + 6) % 7))
-  return (s: ActivitySession) => !s.planned && new Date(s.date) >= start && new Date(s.date) <= input.now
-}
+/** Weekly finger strength target (see fingerWeekTarget). */
+export const weekFingerTarget = (input: EngineInput): number => fingerWeekTarget(input, deloadStatus(input).active)
 
-/**
- * Weekly finger strength target: 2 sessions (Devise 2022, Hermans 2022), 1 in a deload week,
- * none without a Penta or under 18.
- */
-export function weekFingerTarget(input: EngineInput): number {
-  if (input.profile.under18 || !input.profile.equipment.includes('penta')) return 0
-  return deloadStatus(input).active ? 1 : 2
-}
+/** Finger strength of the week not done yet: the pre-climb block is planned, not just offered. */
+export const preClimbPlanned = (input: EngineInput): boolean => fingerWeekDone(input) < weekFingerTarget(input)
 
 /** Strength sessions proper (the short pre-climb finger block does not count as one). */
 const isPrep = (s: ActivitySession) => s.type === 'training' && !s.preClimb
@@ -156,6 +154,12 @@ export function recommend(rawInput: EngineInput, forcedFocus?: Focus, opts: Reco
   }
   const activeDays = [1, 2, 3, 4, 5, 6].filter(activeOn).length
   const restDue = activeDays >= REST_DAY_AFTER_ACTIVE && activeOn(1) && !climbedToday && !realisedToday.some((s) => s.focus !== 'activeRecovery')
+  // One more active day today would make tomorrow a forced rest day while climbs are still missing
+  // this week: optional work (light no-hang, bonus) gives way so that the next climb is not lost.
+  const protectClimb =
+    activeDays >= REST_DAY_AFTER_ACTIVE - 1 && input.profile.weeklyClimbing > 0 && !climbPlannedToday && !climbedToday &&
+    !realisedToday.some((s) => s.focus !== 'activeRecovery' && s.focus !== 'rest') &&
+    week.filter((s) => s.type === 'climbing').length < input.profile.weeklyClimbing
   const restDueReason = `${activeDays} jours actifs sur les 6 derniers : jour de repos aujourd’hui`
 
   // ---- Safety warnings ----
@@ -258,7 +262,7 @@ export function recommend(rawInput: EngineInput, forcedFocus?: Focus, opts: Reco
   const deficit = trainingTarget(input, climbWeek) - trainingWeek
   // Weekly finger strength target (2, 1 in a deload week): finger work this calendar week.
   const fingerTarget = weekFingerTarget(input)
-  const fingerDone = fingerMaxSessions(input).filter(inCalendarWeek(input)).length
+  const fingerDone = fingerWeekDone(input)
   const fingersReady = fingerMaxBlocker(input, rec) === null
 
   // Max strength
@@ -342,7 +346,7 @@ export function recommend(rawInput: EngineInput, forcedFocus?: Focus, opts: Reco
     let blocked: string | undefined
     if (free.length < 2) blocked = 'gainage/épaules/poussée encore fatigués'
     if (exhausted) blocked = 'fatigue générale élevée'
-    if (sessionToday) blocked = 'déjà une séance de préparation aujourd’hui'
+    if (trainedToday) blocked = 'déjà une séance de préparation aujourd’hui'
     if (restDue) blocked = restDueReason
     if (climbedToday) s -= 15
     // Weekly goal reached: complementary work stays possible but rest gets priority.
@@ -363,6 +367,10 @@ export function recommend(rawInput: EngineInput, forcedFocus?: Focus, opts: Reco
     if (lightWeek >= input.profile.lightFingersPerWeek) blocked = `déjà ${lightWeek} séances de no-hang cette semaine (limite ${input.profile.lightFingersPerWeek})`
     if (climbedToday || climbPlannedToday) blocked = 'jour de grimpe : les doigts ont déjà leur dose'
     if (restDue) blocked = restDueReason
+    if (protectClimb) {
+      s -= 30
+      r.push('Garder aujourd’hui sans séance évite un jour de repos forcé demain : ta prochaine grimpe passe avant.')
+    }
     push('lightFingers', s, r, blocked)
   }
 
@@ -400,7 +408,8 @@ export function recommend(rawInput: EngineInput, forcedFocus?: Focus, opts: Reco
   }
 
   // Selection: best non-blocked candidate (or the forced one).
-  const ranked = c.filter((x) => !x.blocked).sort((a, b) => b.score - a.score)
+  // Complementary work is never the main recommendation: it comes as a bonus (below) or on demand.
+  const ranked = c.filter((x) => !x.blocked && x.focus !== 'complementary').sort((a, b) => b.score - a.score)
   let best = forcedFocus ? c.find((x) => x.focus === forcedFocus) : ranked[0]
   if (!best) best = { focus: forcedFocus ?? 'rest', score: 0, reasons: [] }
   if (forcedFocus && best.blocked) warnings.unshift(`Ce n’est pas le choix recommandé aujourd’hui : ${best.blocked}.`)
@@ -452,8 +461,15 @@ export function recommend(rawInput: EngineInput, forcedFocus?: Focus, opts: Reco
   // of a session that does not already load the fingers, whenever it is not blocked. 10 min at
   // effort 3-4/10: only a very high general fatigue cancels it (a finished session leaves some).
   const addOn =
-    !forcedFocus && light && !light.blocked && sys.status !== 'unavailable' && !(['lightFingers', 'maxStrength', 'power', 'climbing', 'rest'] as Focus[]).includes(best.focus)
+    !forcedFocus && !protectClimb && light && !light.blocked && sys.status !== 'unavailable' && !(['lightFingers', 'maxStrength', 'power', 'climbing', 'rest'] as Focus[]).includes(best.focus)
       ? planFor('lightFingers').plan
+      : undefined
+  // Bonus complementary session (core, shoulders, push) on a light day: not after a strength
+  // session, not on a climbing day, not with high fatigue or a climb tomorrow.
+  const comp = c.find((x) => x.focus === 'complementary')
+  const bonus =
+    !forcedFocus && !protectClimb && comp && !comp.blocked && !exhausted && !climbPlannedTomorrow && !climbedToday && !(['maxStrength', 'power', 'climbing', 'complementary'] as Focus[]).includes(best.focus)
+      ? planFor('complementary').plan
       : undefined
   const climb = best.focus === 'climbing' ? chooseClimbType(input, recovery) : undefined
   const option = climb?.type === 'limit' ? preClimbOption(rawInput) : undefined
@@ -466,6 +482,7 @@ export function recommend(rawInput: EngineInput, forcedFocus?: Focus, opts: Reco
     plan: planRes.plan,
     option,
     addOn,
+    bonus,
     climb,
     alternatives,
     recovery,
@@ -488,7 +505,7 @@ export function preClimbOption(rawInput: EngineInput): WorkoutPlan | undefined {
   // 3+ fixed climbing days leave no free day 44 h after a hard climb and not before the next one:
   // the pre-climb block is then the only finger strength dose of the week, say it clearly.
   const climbDays = input.profile.climbDays ?? []
-  const fingerDone = fingerMaxSessions(input).filter(inCalendarWeek(input)).length
+  const fingerDone = fingerWeekDone(input)
   if (climbDays.length >= 3 && fingerDone === 0) {
     return {
       ...option,
@@ -503,7 +520,7 @@ export function weekProgress(input: EngineInput) {
   const inWeek = inCalendarWeek(input)
   const climb = input.sessions.filter((s) => inWeek(s) && s.type === 'climbing').length
   const prep = input.sessions.filter((s) => inWeek(s) && isPrep(s) && TRAINING_FOCUS.includes(s.focus as Focus)).length
-  const fingers = fingerMaxSessions(input).filter(inWeek).length
+  const fingers = fingerWeekDone(input)
   return {
     prep: { done: prep, target: trainingTarget(input, climb) },
     climb: { done: climb, target: input.profile.weeklyClimbing },

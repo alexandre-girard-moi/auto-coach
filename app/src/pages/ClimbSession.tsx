@@ -11,7 +11,8 @@ import { useEngineInput } from '../hooks/useEngine'
 import { applyAttempt, applyNewBloc, loadClimb, saveClimb, startClimb, type ActiveClimb } from '../lib/activeClimb'
 import { askNotifPermission, drainLockEvents, onLockEvent, postLockState } from '../lib/lockscreen'
 import { loadActive, saveActive, startWorkout } from '../lib/activeWorkout'
-import { preClimbOption } from '../engine/recommend'
+import { preClimbOption, preClimbPlanned } from '../engine/recommend'
+import { loadPreClimbMode, PreClimbSheet, savePreClimbMode, type PreClimbMode } from '../components/PreClimbSheet'
 import type { WorkoutPlan } from '../domain/types'
 import { beep, keepAwake, onVisible, speak, unlockAudio, vibrate } from '../lib/audio'
 import { fmtClock } from '../lib/format'
@@ -303,24 +304,38 @@ function ClimbPlayer({ climb, update, profile }: { climb: ActiveClimb; update: (
           <p className="muted small">L’échauffement prépare les tendons à la charge (les poulies se tendent progressivement) : ne le saute pas.</p>
           {offer ? (
             <div className="card accent">
-              <b>3 suspensions max maintenant ? (~{offer.estimatedMin} min)</b>
+              <b>{preClimbPlanned({ ...input, now: new Date() }) ? 'Prévu' : 'Option'} : 3 suspensions max maintenant (~{offer.estimatedMin} min)</b>
               <p className="small">
-                Tes doigts sont frais et tu es échauffé : c’est le meilleur moment pour la force doigts, avant les essais durs.
+                {preClimbPlanned({ ...input, now: new Date() })
+                  ? 'Ta force doigts de la semaine n’est pas faite : c’est le moment, doigts frais et échauffés, avant les essais durs.'
+                  : 'Tes doigts sont frais et tu es échauffé : c’est le meilleur moment pour la force doigts, avant les essais durs.'}
                 {' '}{offer.notes.filter((n) => !n.startsWith('À faire après')).join(' ')}
               </p>
               <p className="small muted">Ensuite tu reviens ici automatiquement : 10–15 min de transition sur blocs faciles, puis tes blocs max.</p>
-              <button
-                className="btn-primary btn-big"
-                style={{ width: '100%' }}
-                onClick={() => {
-                  unlockAudio()
-                  startWorkout(offer)
-                  update((c) => ({ ...c, phase: 'hangs', hangsStartedAt: new Date().toISOString(), restEnd: null }))
-                  nav('/workout')
-                }}
-              >
-                Oui, on y va
-              </button>
+              {(['guided', 'sheet'] as PreClimbMode[])
+                .sort((a, b) => (a === loadPreClimbMode() ? -1 : b === loadPreClimbMode() ? 1 : 0))
+                .map((m, i) => (
+                  <button
+                    key={m}
+                    className={i === 0 ? 'btn-primary btn-big' : ''}
+                    style={{ width: '100%', marginTop: i ? 6 : 0 }}
+                    onClick={() => {
+                      unlockAudio()
+                      savePreClimbMode(m)
+                      const at = new Date().toISOString()
+                      if (m === 'sheet') {
+                        update((c) => ({ ...c, phase: 'sheet', sheet: offer, hangsStartedAt: at, restEnd: null }))
+                        setOffer(null)
+                        return
+                      }
+                      startWorkout(offer)
+                      update((c) => ({ ...c, phase: 'hangs', hangsStartedAt: at, restEnd: null }))
+                      nav('/workout')
+                    }}
+                  >
+                    {m === 'guided' ? 'Guidé (voix et bips)' : 'Fiche silencieuse (salle pleine)'}
+                  </button>
+                ))}
               <button style={{ width: '100%', marginTop: 6 }} onClick={() => { setOffer(null); update((c) => ({ ...c, phase: 'main', mainStartedAt: new Date().toISOString() })) }}>
                 Pas aujourd’hui
               </button>
@@ -342,6 +357,31 @@ function ClimbPlayer({ climb, update, profile }: { climb: ActiveClimb; update: (
             </button>
           )}
           <button className="btn-ghost" onClick={() => { saveClimb(null); nav('/') }}>Abandonner</button>
+        </div>
+      </div>
+    )
+  }
+
+  if (climb.phase === 'sheet' && climb.sheet) {
+    return (
+      <div className="player">
+        {top}
+        <div className="player-main" style={{ textAlign: 'left' }}>
+          <div className="phase">Suspensions avant de grimper · fiche</div>
+          <PreClimbSheet
+            plan={climb.sheet}
+            startedAt={climb.hangsStartedAt ?? climb.startedAt}
+            bodyweightKg={profile.bodyweightKg}
+            onDone={() =>
+              update((c) => ({
+                ...c,
+                phase: 'main',
+                sheet: undefined,
+                mainStartedAt: new Date().toISOString(),
+                hangsMin: c.hangsStartedAt ? Math.round((Date.now() - new Date(c.hangsStartedAt).getTime()) / 60000) : undefined,
+              }))
+            }
+          />
         </div>
       </div>
     )

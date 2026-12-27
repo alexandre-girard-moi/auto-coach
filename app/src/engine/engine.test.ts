@@ -295,7 +295,8 @@ describe('free weekly training target', async () => {
     expect(trainingTarget(p(0), 0)).toBe(3)
     expect(trainingTarget(p(1), 0)).toBe(3)
     expect(trainingTarget(p(1), 2)).toBe(2) // climbed more than planned this week
-    expect(trainingTarget(p(3), 0)).toBe(2)
+    expect(trainingTarget(p(2), 0)).toBe(2)
+    expect(trainingTarget(p(3), 0)).toBe(1) // pre-climb blocks bring the second finger dose
     expect(trainingTarget(input({ profile: { ...DEFAULT_PROFILE, weeklyTraining: 4 } }), 3)).toBe(4)
   })
 })

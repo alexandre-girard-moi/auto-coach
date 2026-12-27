@@ -86,7 +86,8 @@ describe('light no-hang after the day session', () => {
   const i = input({ sessions: [climb, comp], sets, profile: { ...profile, climbDays: [] } })
   it('the grip of hanging knee raises does not cancel the light no-hang offered before', () => {
     const before = recommend(input({ sessions: [climb], profile: { ...profile, climbDays: [] } }))
-    expect(before.addOn?.focus).toBe('lightFingers')
+    expect(before.focus === 'lightFingers' || before.addOn?.focus === 'lightFingers').toBe(true)
+    expect(before.bonus?.focus).toBe('complementary')
     const after = recommend(i)
     expect(after.addOn?.focus).toBe('lightFingers')
     const forced = recommend(i, 'lightFingers')

@@ -1,6 +1,6 @@
 import { STATUS_LABEL } from '../domain/structures'
 import type { ActivitySession, RecoveryState, StructureId } from '../domain/types'
-import { calendarDays, hoursBetween, type EngineInput } from './context'
+import { calendarDays, dayKey, hoursBetween, type EngineInput } from './context'
 import { computeRecovery } from './recovery'
 
 /**
@@ -56,6 +56,25 @@ export function fingerMaxSessions(input: EngineInput): ActivitySession[] {
   return realised(input).filter((s) => s.type !== 'climbing' && (s.preClimb || (s.id != null && ids.has(s.id))))
 }
 
+/** Sessions of the current calendar week (Monday to now). */
+export const inCalendarWeek = (input: EngineInput) => {
+  const d = new Date(input.now)
+  const start = new Date(d.getFullYear(), d.getMonth(), d.getDate() - ((d.getDay() + 6) % 7))
+  return (s: ActivitySession) => !s.planned && new Date(s.date) >= start && new Date(s.date) <= input.now
+}
+
+/**
+ * Weekly finger strength target: 2 sessions (Devise 2022, Hermans 2022), 1 in a deload week,
+ * none without a Penta or under 18.
+ */
+export function fingerWeekTarget(input: EngineInput, deload: boolean): number {
+  if (input.profile.under18 || !input.profile.equipment.includes('penta')) return 0
+  return deload ? 1 : 2
+}
+
+/** Max finger sessions done this calendar week (pre-climb blocks included). */
+export const fingerWeekDone = (input: EngineInput) => fingerMaxSessions(input).filter(inCalendarWeek(input)).length
+
 export function hoursSinceFingerMax(input: EngineInput): number {
   const last = fingerMaxSessions(input).sort((a, b) => b.date.localeCompare(a.date))[0]
   return last ? hoursBetween(last.date, input.now) : Infinity
@@ -64,7 +83,10 @@ export function hoursSinceFingerMax(input: EngineInput): number {
 /** Intense finger exposures in the last 7 calendar days (today included): limit climbs + max finger sessions. */
 export function fingerExposures(input: EngineInput): number {
   const recent = (s: ActivitySession) => calendarDays(s.date, input.now) < 7
-  return realised(input).filter((s) => recent(s) && isLimitClimb(s)).length + fingerMaxSessions(input).filter(recent).length
+  // A pre-climb block and the limit session it opens are one exposure (same day, same warm-up).
+  const limits = realised(input).filter((s) => recent(s) && isLimitClimb(s))
+  const limitDays = new Set(limits.map((s) => dayKey(s.date)))
+  return limits.length + fingerMaxSessions(input).filter((s) => recent(s) && !(s.preClimb && limitDays.has(dayKey(s.date)))).length
 }
 
 /** Why maximal finger work is not possible now (null if it is). */

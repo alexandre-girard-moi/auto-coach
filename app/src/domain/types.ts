@@ -322,6 +322,8 @@ export interface Recommendation {
   option?: WorkoutPlan
   /** Short light finger work that can be done on top of today's session. */
   addOn?: WorkoutPlan
+  /** Optional complementary session (core, shoulders, push) on a light day. */
+  bonus?: WorkoutPlan
   /** Bouldering session type when climbing is recommended. */
   climb?: { type: ClimbPlanType; reasons: string[] }
   alternatives: { focus: Focus; title: string; reason: string }[]

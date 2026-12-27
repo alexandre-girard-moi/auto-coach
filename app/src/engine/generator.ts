@@ -14,7 +14,7 @@ import { hoursBetween, type EngineInput } from './context'
 import { effectiveMaxPullups, exerciseHistory, fingerReference, FINGER_TEST_EVERY_DAYS, lastFingerTest, MINOR_BLOCKED, scaleSaturated, suggest, type Suggestion } from './progression'
 import { DELOAD_FINGER_FACTOR, DELOAD_FINGER_SETS, deloadStatus } from './periodization'
 import { recoveryMap } from './recovery'
-import { FINGER_MAX_IDS, fingerMaxBlocker, lastHardClimbHours } from './fingers'
+import { FINGER_MAX_IDS, fingerMaxBlocker, fingerWeekDone, fingerWeekTarget, lastHardClimbHours } from './fingers'
 import { returnFromBreak } from './breaks'
 
 export const FOCUS_LABEL: Record<Focus, string> = {
@@ -367,10 +367,15 @@ function pickFillers(ctx: Ctx, main: Exercise, max = main.restSec >= 150 ? 3 : 2
   const cands = ctx.exercises.filter(
     (e) => e.fillerOk && e.category !== 'recovery' && ctx.usable(e) && !competes(main, e),
   )
-  // Prefer covering different structures: one core, one push/shoulder.
+  // Prefer covering different structures: one core, one push/shoulder. Around finger and pulling
+  // work, injury prevention first (shoulders, extensors, push), core after.
+  const prevention = (e: Exercise) => e.tags.includes('epaules') || e.tags.includes('antagonistes')
+  const prevFirst = (main.structures.fingers ?? 0) >= 0.5 || (main.structures.pulling ?? 0) >= 0.5
+  const ordered = freshest(ctx, cands)
+  if (prevFirst) ordered.sort((a, b) => Number(prevention(b)) - Number(prevention(a)))
   const out: Exercise[] = []
   const coveredMain = new Set<string>()
-  for (const e of freshest(ctx, cands)) {
+  for (const e of ordered) {
     const mainStruct = Object.entries(e.structures).sort((a, b) => (b[1] ?? 0) - (a[1] ?? 0))[0]?.[0] ?? e.id
     if (coveredMain.has(mainStruct)) continue
     coveredMain.add(mainStruct)
@@ -529,7 +534,11 @@ export function generatePlan(focus: Focus, input: EngineInput, recovery: Recover
           : ex('pullup-base') && ctx.usable(ex('pullup-base'), true)
             ? ex('pullup-base')
             : undefined
-    const fingersOk = fingers && ctx.usable(fingers, true)
+    // Finger strength of the week already done (pre-climb blocks count): pulling session.
+    const fingerTarget = fingerWeekTarget(input, dl.active)
+    const fingerWeekFull = fingerTarget > 0 && fingerWeekDone(input) >= fingerTarget && !!pull
+    if (fingerWeekFull) b.notes.push(`Doigts : ${fingerTarget}/${fingerTarget} séances de force cette semaine, c’est fait. Séance centrée sur les tractions.`)
+    const fingersOk = fingers && !fingerWeekFull && ctx.usable(fingers, true)
     if (!pull && !fingersOk) {
       const why = exerciseBlocker(ex('weighted-pullup'), ctx.rec)
       return { reason: why ? `Pas de force max possible aujourd’hui : ${why}.` : 'Pas de force max possible aujourd’hui (exercice désactivé ou matériel manquant).' }
@@ -548,7 +557,7 @@ export function generatePlan(focus: Focus, input: EngineInput, recovery: Recover
         nb.paired(fingers, fingerSets, pickFillers(ctx, fingers), false, fingerFactor)
         nb.notes.push('Doigts avant le tirage : la qualité des suspensions passe en premier.')
         if (pullSets) nb.restWithMobility(120, pull!.name, 60)
-      } else if (fingers && fingers.equipment.every((e) => input.profile.equipment.includes(e)) && !input.profile.disabledExercises.includes(fingers.id)) {
+      } else if (!fingerWeekFull && fingers && fingers.equipment.every((e) => input.profile.equipment.includes(e)) && !input.profile.disabledExercises.includes(fingers.id)) {
         // (no note when the user simply has no finger equipment)
         const why = ctx.blocker(fingers)
         if (why) nb.notes.push(`Pas de doigts en force aujourd’hui (${why}).`)
@@ -560,7 +569,8 @@ export function generatePlan(focus: Focus, input: EngineInput, recovery: Recover
     // Normal volume first, fitted to the time budget; a deload then cuts what would really be done
     // (cutting the default counts did nothing when the budget had already shrunk them).
     let fingerSets = fingersOk ? fingers.defaultSets : 0
-    let pullSets = pull ? pull.defaultSets : 0
+    // Without fingers, one more pull set (the time is there).
+    let pullSets = pull ? pull.defaultSets + (fingerSets ? 0 : 1) : 0
     if (dl.active) {
       const fit = fitBudget(fingerSets, pullSets, (f, p) => build(f, p).seconds > budget)
       fingerSets = fit.f ? Math.min(DELOAD_FINGER_SETS, Math.max(2, fit.f - 1)) : 0
@@ -596,6 +606,7 @@ export function generatePlan(focus: Focus, input: EngineInput, recovery: Recover
     }
     b.trimTrailingRest()
     b.notes.push('Arrête la série dès que la vitesse baisse : en puissance, la qualité prime.')
+    if (campusReady(input)) b.notes.push('Campus board débloqué : à la salle, tu peux remplacer cette séance par 5 montées 1-3-5 / 1-4-7 sur grosses lattes (voir l’exercice).')
     return { plan: tagDeload(finish(b, focus, 'Puissance')) }
   }
 
@@ -697,6 +708,20 @@ export function generatePreClimb(input: EngineInput, recovery: RecoveryState[]):
   b.trimTrailingRest()
   b.notes.push('Au fingerboard de la salle, après ton échauffement sur blocs faciles, avant les essais durs. Repos loin de la planche : laisse la place aux autres. Puis 10 min de transition avant tes blocs max.')
   return { ...finish(b, 'maxStrength', 'Doigts avant de grimper'), kind: 'preClimb' }
+}
+
+/**
+ * Campus board unlocked: finger strength at least ~115 % of bodyweight on 20 mm (max hangs,
+ * reference grip) and 6 months since the first max finger session. Campus work loads the pulleys
+ * dynamically: done too early it is a classic cause of pulley injury.
+ */
+export const CAMPUS_FINGER_PCT = 1.15
+export function campusReady(input: EngineInput): boolean {
+  if (input.profile.under18) return false
+  const ref = fingerReference(input)?.['4 doigts semi-arqué']
+  if (ref == null || ref / input.profile.bodyweightKg < CAMPUS_FINGER_PCT) return false
+  const first = input.sets.filter((s) => !s.skipped && FINGER_MAX_IDS.includes(s.exerciseId)).map((s) => input.sessions.find((x) => x.id === s.sessionId)?.date).filter(Boolean).sort()[0]
+  return !!first && hoursBetween(first, input.now) >= 182 * 24
 }
 
 function finish(b: Builder, focus: Focus, title: string): WorkoutPlan {

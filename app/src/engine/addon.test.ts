@@ -18,10 +18,11 @@ describe('light finger add-on', () => {
     expect(r.focus).toBe('climbing')
     expect(r.addOn).toBeUndefined()
   })
-  it('climb skipped today, climbing tomorrow: complementary plus light no-hang', () => {
+  it('climb skipped today, climbing tomorrow: light no-hang, no complementary bonus', () => {
     const r = recommend(input({ planned: [{ date: '2026-12-09' }] }), undefined, { noClimbToday: true })
-    expect(['complementary', 'activeRecovery']).toContain(r.focus)
-    expect(r.addOn?.title).toBeTruthy()
+    expect(r.focus === 'lightFingers' || r.addOn?.focus === 'lightFingers').toBe(true)
+    expect(r.focus).not.toBe('complementary')
+    expect(r.bonus).toBeUndefined()
   })
   it('not offered when a light no-hang was done less than 6 h ago', () => {
     const r = recommend(input({ planned: [{ date: '2026-12-09' }], sessions: [s(0.1, { type: 'fingersLight', focus: 'lightFingers', durationMin: 10, rpe: 3 })] }), undefined, { noClimbToday: true })

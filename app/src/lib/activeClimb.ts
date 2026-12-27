@@ -1,4 +1,4 @@
-import type { BoulderLog, BoulderOrigin, ClimbPlanType } from '../domain/types'
+import type { BoulderLog, BoulderOrigin, ClimbPlanType, WorkoutPlan } from '../domain/types'
 
 /** In-progress guided bouldering session, kept in localStorage (screen lock, reload). */
 export interface ActiveClimb {
@@ -6,7 +6,9 @@ export interface ActiveClimb {
   scale: string
   startedAt: string
   /** 'hangs': the pre-climb finger block runs in the workout player (/workout), climb paused. */
-  phase: 'warmup' | 'hangs' | 'main' | 'cooldown' | 'summary'
+  phase: 'warmup' | 'hangs' | 'sheet' | 'main' | 'cooldown' | 'summary'
+  /** 'sheet': the pre-climb finger block in silent mode (steps on a card, quick log). */
+  sheet?: WorkoutPlan
   mainStartedAt?: string
   blocs: BoulderLog[]
   /** Index of the boulder being tried, if any. */

@@ -322,6 +322,30 @@ export const EXERCISES: Exercise[] = [
     workSec: 15,
     pentaHangOk: true,
   },
+  {
+    id: 'campus-board',
+    name: 'Campus board (salle)',
+    category: 'power',
+    tags: ['puissance', 'doigts'],
+    description:
+      'À la salle, sans les pieds : montées 1-3-5 puis 1-4-7 sur les grosses lattes. Puissance de contact pour le bloc. Débloqué quand ta force doigts atteint ~115 % de ton poids (20 mm) après 6 mois de suspensions.',
+    cues: ['Grosses lattes seulement', 'Bras presque tendus à la prise, pas de blocage', 'Arrêter dès que les mouvements ralentissent'],
+    stopSignals: ['Douleur à la base d’un doigt (poulies) : arrêt immédiat, pas de doigts 48 h', 'Atterrissage mal contrôlé'],
+    prerequisites: 'Force doigts ≥ ~115 % du poids sur 20 mm et 6 mois de suspensions régulières. Doigts reposés (48 h).',
+    equipment: [],
+    structures: { fingers: 1, forearms: 0.7, pulling: 0.7, elbowFlexors: 0.6, shoulders: 0.5, systemic: 0.4 },
+    intensity: 'power',
+    difficulty: 5,
+    mode: 'reps',
+    defaultSets: 5,
+    targetMin: 1,
+    targetMax: 1,
+    restSec: 180,
+    minRestSec: 150,
+    fillerOk: false,
+    workSec: 10,
+    manualOnly: true,
+  },
 
   // ---------- Doigts léger ----------
   {
